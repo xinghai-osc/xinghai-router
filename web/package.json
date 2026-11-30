@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "nuxt dev",
-    "build": "nuxt build",
+    "build": "node scripts/build-frontends.mjs",
     "generate": "nuxt generate",
-    "preview": "nuxt preview",
+    "preview": "node .output/server/index.mjs",
+    "test:frontend-dispatch": "node --test tests/frontend-dispatch.test.mjs",
     "lint": "nuxt prepare && eslint .",
     "lint:fix": "nuxt prepare && eslint . --fix",
     "test:security": "node --test tests/dependency-security.test.mjs",

@@ -2,14 +2,21 @@ package app
 
 import (
 	"encoding/json"
-	"log"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *Service) listUsageLogs(w http.ResponseWriter, r *http.Request) {
+	s.serveUsageLogSearch(w, r, queryUsageLogs)
+}
+
+func queryUsageLogs(r *http.Request, reader usageLogQueryer, window usageRateWindow, whereClause string, args []any) (map[string]any, error) {
+	compactPage := r.URL.Query().Get("include_total") == "0"
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	if page < 1 {
 		page = 1
@@ -20,31 +27,52 @@ func (s *Service) listUsageLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	offset := (page - 1) * pageSize
 
-	window := newUsageRateWindow(r, time.Now())
-	whereClause, args := usageLogFilters(r, window)
 	argIdx := len(args) + 1
 
-	var total int
-	countQuery := `select count(*) from request_logs rl` + whereClause
-	if err := s.db.QueryRow(r.Context(), countQuery, args...).Scan(&total); err != nil {
-		log.Printf("count usage logs: %v", err)
-		writeError(w, 500, "internal_error", "query failed")
-		return
+	const order = ` order by rl.created_at desc, rl.request_id desc`
+	pageQuery := `select rl.* from request_logs rl` + whereClause + order + ` limit $` + strconv.Itoa(argIdx)
+	if offset > 0 {
+		pageQuery += ` offset $` + strconv.Itoa(argIdx+1)
 	}
-
-	query := `select rl.request_id,coalesce(rl.user_id::text,''),coalesce(u.name,'') as user_name,coalesce(rl.api_key_id::text,''),coalesce(ak.name,'') as key_name,coalesce(rl.channel_id::text,''),coalesce(c.name,'') as channel_name,coalesce(rl.channel_key_id::text,''),coalesce(ck.name,'') as channel_key_name,coalesce(rl.group_id::text,'') as group_id,coalesce(coalesce(g.display_name, g.name),'') as group_name,rl.model,rl.status_code,coalesce(rl.prompt_tokens,0),coalesce(rl.completion_tokens,0),coalesce(rl.total_tokens,0),coalesce(ur.cached_prompt_tokens,0),rl.duration_ms,rl.first_token_ms,coalesce(rl.error_code,''),case when rl.error_code is not null or rl.status_code>=400 then rl.error_detail else '' end,rl.client_ip,rl.user_agent,coalesce(ur.cost,0) as cost,rl.subscription_covered,rl.created_at,coalesce(ur.usage_facts,'{}'::jsonb),coalesce(ur.billing_snapshot,'{}'::jsonb) from request_logs rl left join users u on u.id=rl.user_id left join api_keys ak on ak.id=rl.api_key_id left join channels c on c.id=rl.channel_id left join channel_api_keys ck on ck.id=rl.channel_key_id left join groups g on g.id=rl.group_id left join usage_records ur on ur.request_id=rl.request_id` + whereClause + ` order by rl.created_at desc limit $` + strconv.Itoa(argIdx) + ` offset $` + strconv.Itoa(argIdx+1)
-	args = append(args, pageSize, offset)
-
-	rows, err := s.db.Query(r.Context(), query, args...)
+	query := `select rl.request_id,coalesce(rl.user_id::text,''),coalesce(u.name,''),
+		coalesce(rl.api_key_id::text,''),coalesce(ak.name,''),coalesce(rl.channel_id::text,''),coalesce(c.name,''),
+		coalesce(rl.channel_key_id::text,''),coalesce(ck.name,''),coalesce(rl.group_id::text,''),coalesce(g.display_name,g.name,''),
+		rl.model,rl.status_code,coalesce(rl.prompt_tokens,0),coalesce(rl.completion_tokens,0),coalesce(rl.total_tokens,0),
+		coalesce(ur.cached_prompt_tokens,0),rl.duration_ms,rl.first_token_ms,coalesce(rl.error_code,''),
+		case when rl.error_code is not null or rl.status_code>=400 then rl.error_detail else '' end,
+		rl.client_ip,rl.user_agent,coalesce(ur.cost,0),rl.subscription_covered,rl.created_at,
+		coalesce(ur.usage_facts,'{}'::jsonb),coalesce(ur.billing_snapshot,'{}'::jsonb)
+		from (` + pageQuery + `) rl
+		left join users u on u.id=rl.user_id
+		left join api_keys ak on ak.id=rl.api_key_id
+		left join channels c on c.id=rl.channel_id
+		left join channel_api_keys ck on ck.id=rl.channel_key_id
+		left join groups g on g.id=rl.group_id
+		left join usage_records ur on ur.request_id=rl.request_id` + order
+	limit := pageSize
+	if compactPage {
+		limit++
+	}
+	if !window.narrowLogWindow() {
+		args = append([]any{pgx.QueryExecModeExec}, args...)
+	}
+	pageArgs := append(args, limit)
+	if offset > 0 {
+		pageArgs = append(pageArgs, offset)
+	}
+	rows, err := reader.Query(r.Context(), query, pageArgs...)
 	if err != nil {
-		log.Printf("list usage logs: %v", err)
-		writeError(w, 500, "internal_error", "query failed")
-		return
+		return nil, fmt.Errorf("list usage logs: %w", err)
 	}
 	defer rows.Close()
 
 	data := []map[string]any{}
+	hasMore := false
 	for rows.Next() {
+		if compactPage && len(data) == pageSize {
+			hasMore = true
+			continue
+		}
 		var requestID, userID, userName, apiKeyID, keyName, channelID, channelName, channelKeyID, channelKeyName, groupID, groupName, model, errorCode, errorDetail, clientIP, userAgent string
 		var statusCode, duration, prompt, completion, totalTokens, cached int
 		var firstTokenMs *int
@@ -52,8 +80,7 @@ func (s *Service) listUsageLogs(w http.ResponseWriter, r *http.Request) {
 		var cost, created any
 		var facts, snapshot json.RawMessage
 		if err := rows.Scan(&requestID, &userID, &userName, &apiKeyID, &keyName, &channelID, &channelName, &channelKeyID, &channelKeyName, &groupID, &groupName, &model, &statusCode, &prompt, &completion, &totalTokens, &cached, &duration, &firstTokenMs, &errorCode, &errorDetail, &clientIP, &userAgent, &cost, &subscriptionCovered, &created, &facts, &snapshot); err != nil {
-			log.Printf("scan usage log row: %v", err)
-			continue
+			return nil, fmt.Errorf("scan usage log row: %w", err)
 		}
 		errorDetail = adminErrorDetail(errorDetail)
 		data = append(data, map[string]any{
@@ -87,10 +114,23 @@ func (s *Service) listUsageLogs(w http.ResponseWriter, r *http.Request) {
 			"billing_snapshot":     snapshot,
 		})
 	}
-	writeJSON(w, 200, map[string]any{"data": data, "total": total, "page": page, "page_size": pageSize})
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate usage logs: %w", err)
+	}
+	if compactPage {
+		return map[string]any{"data": data, "has_more": hasMore, "page": page, "page_size": pageSize}, nil
+	}
+	total := offset + len(data)
+	if len(data) == pageSize || (offset > 0 && len(data) == 0) {
+		countQuery := `select count(*) from request_logs rl` + whereClause
+		if err := reader.QueryRow(r.Context(), countQuery, args...).Scan(&total); err != nil {
+			return nil, fmt.Errorf("count usage logs: %w", err)
+		}
+	}
+	return map[string]any{"data": data, "total": total, "page": page, "page_size": pageSize}, nil
 }
 
-func usageLogFilters(r *http.Request, window usageRateWindow) (string, []any) {
+func usageLogFilters(r *http.Request, window usageRateWindow, models []string) (string, []any) {
 	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
 	model := strings.TrimSpace(r.URL.Query().Get("model"))
 	channelID := strings.TrimSpace(r.URL.Query().Get("channel_id"))
@@ -105,7 +145,20 @@ func usageLogFilters(r *http.Request, window usageRateWindow) (string, []any) {
 		args = append(args, userID)
 		argIdx++
 	}
-	if model != "" {
+	if models != nil {
+		switch len(models) {
+		case 0:
+			where = append(where, "false")
+		case 1:
+			where = append(where, "rl.model=$"+strconv.Itoa(argIdx))
+			args = append(args, models[0])
+			argIdx++
+		default:
+			where = append(where, "rl.model=any($"+strconv.Itoa(argIdx)+"::text[])")
+			args = append(args, models)
+			argIdx++
+		}
+	} else if model != "" {
 		where = append(where, "rl.model ilike $"+strconv.Itoa(argIdx)+likeEscapeClause)
 		args = append(args, "%"+escapeLikePattern(model)+"%")
 		argIdx++
@@ -128,8 +181,13 @@ func usageLogFilters(r *http.Request, window usageRateWindow) (string, []any) {
 		where = append(where, "false")
 	}
 	if requestID != "" {
-		where = append(where, "rl.request_id like $"+strconv.Itoa(argIdx))
-		args = append(args, requestID+"%")
+		if strings.ContainsAny(requestID, `%_\`) {
+			where = append(where, "rl.request_id like $"+strconv.Itoa(argIdx))
+			args = append(args, requestID+"%")
+		} else {
+			where = append(where, "rl.request_id ^@ $"+strconv.Itoa(argIdx))
+			args = append(args, requestID)
+		}
 		argIdx++
 	}
 	if window.start != nil {
@@ -164,8 +222,10 @@ func (s *Service) usageStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	window := newUsageRateWindow(r, time.Now())
-	whereClause, args := usageLogFilters(r, window)
+	s.serveUsageLogSearch(w, r, queryUsageStats)
+}
+
+func queryUsageStats(r *http.Request, reader usageLogQueryer, window usageRateWindow, whereClause string, args []any) (map[string]any, error) {
 	includeBreakdown := r.URL.Query().Get("breakdown") == "1"
 	bucketExpr := "null::timestamptz"
 	groupBy := ""
@@ -184,11 +244,12 @@ func (s *Service) usageStats(w http.ResponseWriter, r *http.Request) {
 		coalesce(sum(rl.prompt_tokens),0),coalesce(sum(ur.cached_prompt_tokens),0),coalesce(sum(rl.completion_tokens),0),coalesce(sum(rl.total_tokens),0),
 		coalesce(avg(rl.duration_ms),0),avg(rl.first_token_ms),coalesce(sum(ur.cost),0),min(rl.created_at)
 		from request_logs rl left join usage_records ur on ur.request_id=rl.request_id` + whereClause + groupBy
-	rows, err := s.db.Query(r.Context(), query, args...)
+	if !window.narrowLogWindow() {
+		args = append([]any{pgx.QueryExecModeExec}, args...)
+	}
+	rows, err := reader.Query(r.Context(), query, args...)
 	if err != nil {
-		log.Printf("usage stats aggregate: %v", err)
-		writeError(w, 500, "internal_error", "query failed")
-		return
+		return nil, fmt.Errorf("usage stats aggregate: %w", err)
 	}
 	defer rows.Close()
 
@@ -200,9 +261,7 @@ func (s *Service) usageStats(w http.ResponseWriter, r *http.Request) {
 		var avgDuration, cost float64
 		var avgFirstToken *float64
 		if err := rows.Scan(&bucket, &requests, &successes, &errors, &prompt, &cached, &completion, &total, &avgDuration, &avgFirstToken, &cost, &first); err != nil {
-			log.Printf("scan usage stats: %v", err)
-			writeError(w, 500, "internal_error", "query failed")
-			return
+			return nil, fmt.Errorf("scan usage stats: %w", err)
 		}
 		stats := map[string]any{
 			"prompt_tokens":        prompt,
@@ -229,12 +288,10 @@ func (s *Service) usageStats(w http.ResponseWriter, r *http.Request) {
 		result = stats
 	}
 	if err := rows.Err(); err != nil {
-		log.Printf("iterate usage stats: %v", err)
-		writeError(w, 500, "internal_error", "query failed")
-		return
+		return nil, fmt.Errorf("iterate usage stats: %w", err)
 	}
 	if includeBreakdown {
 		result["breakdown"] = breakdown
 	}
-	writeJSON(w, 200, result)
+	return result, nil
 }

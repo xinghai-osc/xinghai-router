@@ -57,7 +57,7 @@ defineProps<{ dense?: boolean }>()
 }
 
 .ui-table :deep(.num) {
-  font-family: var(--font-mono);
+  font-family: var(--app-font-sans);
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;

@@ -232,7 +232,8 @@ func (s *Service) evaluateContentPolicy(snapshot contentPolicySnapshot, body []b
 	}
 	text := extractPolicyText(body)
 	result := contentPolicyResult{Decision: "allow", MatchedRuleIDs: []string{}, ContentLength: len([]byte(text))}
-	normalized := normalizePolicyText(text, false)
+	casePreserved := normalizePolicyText(text, true)
+	normalized := strings.ToLower(casePreserved)
 	if snapshot.Settings.Mode == "off" {
 		if snapshot.Settings.StoreMode == "hash" || snapshot.Settings.StoreMode == "excerpt" {
 			result.ContentHash = s.contentHash(normalized)
@@ -255,7 +256,11 @@ func (s *Service) evaluateContentPolicy(snapshot contentPolicySnapshot, body []b
 			// carry no pre-normalized term; derive it on the spot.
 			term = normalizePolicyText(rule.Term, rule.CaseSensitive)
 		}
-		if term == "" || !strings.Contains(normalizePolicyText(text, rule.CaseSensitive), term) {
+		comparison := normalized
+		if rule.CaseSensitive {
+			comparison = casePreserved
+		}
+		if term == "" || !strings.Contains(comparison, term) {
 			continue
 		}
 		result.MatchedRuleIDs = append(result.MatchedRuleIDs, rule.ID)

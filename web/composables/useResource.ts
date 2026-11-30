@@ -73,6 +73,50 @@ export function useResource<T>(loader: () => Promise<T>, initial: T, options: { 
   return { data, pending, error, load, refresh }
 }
 
+export function useQueryResource<T>(loader: (query: string, signal: AbortSignal) => Promise<T>, initial: T) {
+  const { t } = useI18n()
+  const data = shallowRef<T>(initial)
+  const pending = ref(false)
+  const error = ref('')
+  let loadedQuery: string | undefined
+  let active: { query: string; controller: AbortController; promise: Promise<void> } | undefined
+
+  function load(query: string, refresh = false) {
+    if (active?.query === query) return active.promise
+    if (!active && !refresh && query === loadedQuery) return Promise.resolve()
+    active?.controller.abort()
+    const controller = new AbortController()
+    pending.value = true
+    error.value = ''
+    loadedQuery = undefined
+    const promise = loader(query, controller.signal).then((result) => {
+      if (controller.signal.aborted) return
+      data.value = result
+      loadedQuery = query
+    }).catch((cause: unknown) => {
+      if (!controller.signal.aborted) error.value = errorMessage(cause, t('common.loadFailed'), id => t('common.requestId', { id }))
+    }).finally(() => {
+      if (controller.signal.aborted) return
+      active = undefined
+      pending.value = false
+    })
+    active = { query, controller, promise }
+    return promise
+  }
+
+  function reset() {
+    active?.controller.abort()
+    active = undefined
+    loadedQuery = undefined
+    data.value = initial
+    pending.value = false
+    error.value = ''
+  }
+
+  onScopeDispose(reset)
+  return { data, pending, error, load, reset }
+}
+
 /**
  * Wraps a mutating action with busy state and toast-friendly error capture.
  * Returns true when the action completed without throwing.

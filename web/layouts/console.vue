@@ -60,9 +60,9 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div :class="['console-shell min-h-dvh lg:grid', navCollapsed ? 'lg:grid-cols-[6.5rem_minmax(0,1fr)]' : 'lg:grid-cols-[18rem_minmax(0,1fr)]']">
+  <div :class="['console-shell min-h-dvh lg:grid', navCollapsed ? 'lg:grid-cols-[4.75rem_minmax(0,1fr)]' : 'lg:grid-cols-[15.5rem_minmax(0,1fr)]']">
     <a href="#console-content" class="sr-only z-50 rounded-control bg-clay px-4 py-2 text-sm text-clay-ink focus:not-sr-only focus:fixed focus:top-2 focus:left-2">{{ t('common.skipToContent') }}</a>
-    <aside class="console-sidebar sticky top-4 ml-4 hidden h-[calc(100dvh-2rem)] min-w-0 self-start overflow-hidden rounded-[1.75rem] border border-line/80 bg-surface/65 backdrop-blur-xl lg:block">
+    <aside class="console-sidebar sticky top-0 hidden h-dvh min-w-0 self-start overflow-hidden border-r border-line bg-surface lg:block">
       <ConsoleSidebar :can="canNavigate" :site-name="settings.name" :icon-url="settings.icon_url" :collapsed="navCollapsed" collapsible @toggle="toggleSidebar" />
     </aside>
 
@@ -87,7 +87,7 @@ watchEffect(() => {
         </template>
       </ConsoleHeader>
 
-      <main id="console-content" tabindex="-1" class="mx-auto min-w-0 w-full max-w-[var(--layout-console-width)] flex-1 scroll-mt-24 space-y-6 px-4 py-8 outline-none sm:px-6 lg:px-8 lg:py-10 xl:px-12">
+      <main id="console-content" tabindex="-1" class="mx-auto min-w-0 w-full max-w-[var(--layout-console-width)] flex-1 scroll-mt-24 space-y-6 px-4 py-8 outline-none sm:px-6 lg:px-8 lg:py-8 xl:px-10">
         <UiAlert v-if="mustChangePassword" tone="warn" :title="t('console.mustChangePasswordTitle')">
           {{ t('console.mustChangePasswordBody') }}
         </UiAlert>

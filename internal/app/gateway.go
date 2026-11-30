@@ -39,7 +39,6 @@ type channel struct {
 	baseURL, apiKey, keyID, upstreamModel  string
 	provider, upstreamPath, upstreamFormat string
 	priority, weight, maxConcurrency       int
-	inKeyGroup                             bool
 	overrides                              channelRequestOverrides
 	uaPool                                 []string
 	keys                                   []channelKeyCredential
@@ -550,7 +549,7 @@ func (s *Service) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(policyCtx)
-	s.proxyChatCompletions(w, r, body, request.Model, request.Stream, request.MaxTokens, nil, nil, nil, nil, nil, nil)
+	s.proxyScannedChat(w, r, body, request, time.Now(), nil, nil, nil, nil, nil, nil)
 }
 
 type responseTransform func([]byte) ([]byte, error)
@@ -639,11 +638,15 @@ func (s *Service) logReject(ctx context.Context, model string, status int, code 
 
 func (s *Service) proxyChatCompletions(w http.ResponseWriter, r *http.Request, body []byte, model string, stream bool, maxTokens int, transform responseTransform, streamFn streamTransform, requestFn requestTransform, providerTransform providerResponseTransform, providerStreamFn providerStreamTransform, responsesBody []byte) {
 	started := time.Now()
+	scan := scanGatewayRequest(body)
+	scan.Model, scan.Stream, scan.MaxTokens = model, stream, maxTokens
+	s.proxyScannedChat(w, r, body, scan, started, transform, streamFn, requestFn, providerTransform, providerStreamFn, responsesBody)
+}
+
+func (s *Service) proxyScannedChat(w http.ResponseWriter, r *http.Request, body []byte, requestScan gatewayRequestScan, started time.Time, transform responseTransform, streamFn streamTransform, requestFn requestTransform, providerTransform providerResponseTransform, providerStreamFn providerStreamTransform, responsesBody []byte) {
 	ctx := r.Context()
 	key := ctx.Value(contextKey{}).(keyContext)
-	// One pass collects every top-level field the gateway itself needs from the
-	// request body; the individual field helpers above re-parse it otherwise.
-	requestScan := scanGatewayRequest(body)
+	model, stream, maxTokens := requestScan.Model, requestScan.Stream, requestScan.MaxTokens
 	if !modelAllowed(key.allowedModels, model) {
 		s.logReject(ctx, model, http.StatusForbidden, "model_not_allowed", started)
 		writeError(w, http.StatusForbidden, "model_not_allowed", "this API key is not allowed to use this model")
@@ -835,17 +838,6 @@ func (s *Service) proxyChatCompletions(w http.ResponseWriter, r *http.Request, b
 	// context, so every candidate is in-group and retries can never spill onto
 	// channels belonging to another group.
 	retryChannels := channels
-	if key.groupID != "" {
-		var inGroup []channel
-		for _, c := range channels {
-			if c.inKeyGroup {
-				inGroup = append(inGroup, c)
-			}
-		}
-		if len(inGroup) > 0 {
-			retryChannels = inGroup
-		}
-	}
 	// The retry order of a conversation follows its affinity: the channel that
 	// served an earlier turn is tried first, whatever its provider, because it
 	// already cached the conversation's prompt prefix, and the channels without
@@ -1194,7 +1186,7 @@ tryChannels:
 		firstToken := &firstTokenTracker{started: started}
 		firstTokenWriter := newFirstTokenWriter(w, firstToken)
 		w = firstTokenWriter
-		cacheEnabled := s.conversationCacheSettings(ctx).Enabled
+		cacheEnabled := key.dataUsageEnabled && s.conversationCacheSettings(ctx).Enabled
 
 		capture := newStreamCaptureWriter(w, cacheEnabled)
 		w = capture
@@ -1790,7 +1782,7 @@ func (s *Service) checkQuota(ctx context.Context, key keyContext, model string) 
 // fresh copy of the slice is returned so the retry loop's credential rotation
 // never mutates the shared cache entry.
 func (s *Service) channelsForModel(ctx context.Context, key keyContext, model string) ([]channel, error) {
-	ck := channelRouteKey{userID: key.userID, groupID: key.groupID, model: model}
+	ck := channelRouteKey{userID: key.userID, groupID: key.groupID, model: model, dataUsageEnabled: key.dataUsageEnabled}
 	channels, err := s.channelCache.get(ctx, ck, func(ctx context.Context) ([]channel, error) {
 		return s.loadChannelsForModel(ctx, key, model)
 	})
@@ -1801,7 +1793,13 @@ func (s *Service) channelsForModel(ctx context.Context, key keyContext, model st
 }
 
 func (s *Service) loadChannelsForModel(ctx context.Context, key keyContext, model string) ([]channel, error) {
-	rows, err := s.db.Query(ctx, `select c.id,c.base_url,c.api_key,coalesce(m.priority,c.priority),coalesce(m.weight,c.weight),coalesce(m.upstream_model,''),c.provider,c.upstream_path,c.upstream_format,c.request_overrides,c.ua_pool,coalesce(c.max_concurrency,0),case when $3='' then exists(select 1 from channel_groups cg join user_groups ug on ug.group_id=cg.group_id where cg.channel_id=c.id and ug.user_id=$2) or c.user_id=$2 else exists(select 1 from channel_groups cg where cg.channel_id=c.id and cg.group_id=nullif($3,'')::uuid) or c.user_id=$2 end as in_key_group from channels c left join model_routes m on m.channel_id=c.id and m.public_model=$1 and m.enabled where c.enabled and not c.auto_disabled and (not c.shared_data_only or $4) and (c.models ? $1 or m.public_model is not null) and (($3<>'' and (exists(select 1 from channel_groups cg where cg.channel_id=c.id and cg.group_id=nullif($3,'')::uuid) or c.user_id=$2)) or ($3='' and (exists(select 1 from channel_groups cg join user_groups ug on ug.group_id=cg.group_id where cg.channel_id=c.id and ug.user_id=$2) or c.user_id=$2))) order by (c.enabled and not c.auto_disabled) desc, coalesce(m.priority,c.priority) desc, c.priority desc, c.id`, model, key.userID, key.groupID, key.dataUsageEnabled)
+	rows, err := s.db.Query(ctx, `select c.id,c.base_url,c.api_key,coalesce(m.priority,c.priority),coalesce(m.weight,c.weight),coalesce(m.upstream_model,''),
+		c.provider,c.upstream_path,c.upstream_format,c.request_overrides,c.ua_pool,coalesce(c.max_concurrency,0)
+		from channels c left join model_routes m on m.channel_id=c.id and m.public_model=$1 and m.enabled
+		where c.enabled and not c.auto_disabled and (not c.shared_data_only or $4) and (c.models ? $1 or m.public_model is not null)
+		and (c.user_id=$2 or ($3<>'' and exists(select 1 from channel_groups cg where cg.channel_id=c.id and cg.group_id=nullif($3,'')::uuid))
+			or ($3='' and exists(select 1 from channel_groups cg join user_groups ug on ug.group_id=cg.group_id where cg.channel_id=c.id and ug.user_id=$2)))
+		order by coalesce(m.priority,c.priority) desc, c.priority desc, c.id`, model, key.userID, key.groupID, key.dataUsageEnabled)
 	if err != nil {
 		return nil, err
 	}
@@ -1819,7 +1817,7 @@ func (s *Service) loadChannelsForModel(ctx context.Context, key keyContext, mode
 		var ch channel
 		var encrypted string
 		var overrides, uaPool []byte
-		if err := rows.Scan(&ch.id, &ch.baseURL, &encrypted, &ch.priority, &ch.weight, &ch.upstreamModel, &ch.provider, &ch.upstreamPath, &ch.upstreamFormat, &overrides, &uaPool, &ch.maxConcurrency, &ch.inKeyGroup); err != nil {
+		if err := rows.Scan(&ch.id, &ch.baseURL, &encrypted, &ch.priority, &ch.weight, &ch.upstreamModel, &ch.provider, &ch.upstreamPath, &ch.upstreamFormat, &overrides, &uaPool, &ch.maxConcurrency); err != nil {
 			return nil, err
 		}
 		if len(overrides) > 0 {

@@ -44,8 +44,8 @@
 }
 
 :root {
-  --app-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --app-font-cjk: 'PingFang SC', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --app-font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', var(--app-font-cjk);
   --app-font-display: var(--app-font-sans);
   --app-display-weight: 650;
   --app-display-tracking: -0.035em;

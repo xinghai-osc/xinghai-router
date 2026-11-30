@@ -35,22 +35,22 @@ watch(desktop, (value) => { if (value) open.value = false })
 </script>
 
 <template>
-  <header ref="topbar" class="site-topbar sticky top-2 z-40 mx-2 mt-2 shrink-0 bg-transparent sm:top-3 sm:mx-3 sm:mt-3" @keydown.esc="closeMenu">
+  <header ref="topbar" class="site-topbar sticky top-0 z-40 shrink-0 border-b border-line bg-paper" @keydown.esc="closeMenu">
     <div v-if="settings.announcement" class="glass-control mx-3 mt-3 rounded-2xl border border-clay/15 px-5 py-2 text-center text-xs leading-5 break-words text-clay">
       {{ settings.announcement }}
     </div>
     <div class="shell">
       <div class="flex min-h-18 items-center justify-between gap-3 py-3 xl:gap-8">
         <div class="header-actions flex min-w-0">
-          <SiteLogo :name="settings.name" :icon-url="settings.icon_url" class="glass-control min-h-11 min-w-0 rounded-full border border-line/50 px-3 py-1.5 transition-colors duration-150 ease-out hover:border-line-strong" />
+          <SiteLogo :name="settings.name" :icon-url="settings.icon_url" class="min-h-11 min-w-0" />
         </div>
 
-        <nav class="glass-control hidden items-center gap-1 rounded-full border border-line/60 p-1 xl:flex" :aria-label="t('common.menu')">
+        <nav class="mr-auto hidden items-center gap-1 xl:flex" :aria-label="t('common.menu')">
           <NuxtLink
             v-for="link in links"
             :key="link.to"
             :to="link.to"
-            class="inline-flex min-h-11 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink"
+            class="inline-flex min-h-11 items-center rounded-control px-3 text-sm font-medium whitespace-nowrap text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink"
             active-class="bg-clay-soft !text-clay"
           >{{ t(link.key) }}</NuxtLink>
         </nav>

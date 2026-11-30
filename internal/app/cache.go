@@ -268,7 +268,16 @@ func (s *Service) pricingFor(ctx context.Context, model string) pricingRule {
 	rule, err := s.pricingCache.get(ctx, model, func(ctx context.Context) (pricingRule, error) {
 		var rule pricingRule
 		var dimensions json.RawMessage
-		err := s.db.QueryRow(ctx, `select p.input_per_million,p.cached_input_per_million,p.output_per_million,p.multiplier,p.currency,coalesce(e.points_per_unit,0),p.dimension_prices from pricing_rules p left join exchange_rates e on e.currency=p.currency and e.enabled where p.model=$1 and p.enabled`, model).Scan(&rule.input, &rule.cachedInput, &rule.output, &rule.multiplier, &rule.currency, &rule.exchangeRate, &dimensions)
+		var tiersJSON, timeRulesJSON json.RawMessage
+		err := s.db.QueryRow(ctx, `select p.input_per_million,p.cached_input_per_million,p.output_per_million,p.multiplier,p.currency,coalesce(e.points_per_unit,0),p.dimension_prices,
+			(select json_agg(t order by t.from_tokens) from (
+				select from_tokens,input_per_million,cached_input_per_million,output_per_million from pricing_tiers where model=p.model
+			) t),
+			(select json_agg(r order by r.created_at) from (
+				select start_minute,end_minute,weekdays,input_per_million,cached_input_per_million,output_per_million,created_at from pricing_time_rules where model=p.model and enabled
+			) r)
+			from pricing_rules p left join exchange_rates e on e.currency=p.currency and e.enabled
+			where p.model=$1 and p.enabled`, model).Scan(&rule.input, &rule.cachedInput, &rule.output, &rule.multiplier, &rule.currency, &rule.exchangeRate, &dimensions, &tiersJSON, &timeRulesJSON)
 		if err != nil {
 			// A missing row is a valid, cacheable answer; anything else is not cached.
 			if isNoRows(err) {
@@ -288,40 +297,31 @@ func (s *Service) pricingFor(ctx context.Context, model string) pricingRule {
 			return pricingRule{}, nil
 		}
 		rule.found = true
-		// Load tiered pricing bands (ordered by from_tokens ascending).
-		tr, err := s.db.Query(ctx, `select from_tokens,input_per_million,cached_input_per_million,output_per_million from pricing_tiers where model=$1 order by from_tokens`, model)
-		if err != nil {
-			return pricingRule{}, err
+		var tiers []struct {
+			FromTokens int64 `json:"from_tokens"`
+			ServiceTierPrice
 		}
-		for tr.Next() {
-			var t pricingTier
-			if err := tr.Scan(&t.fromTokens, &t.input, &t.cachedInput, &t.output); err != nil {
-				tr.Close()
+		var timeRules []struct {
+			StartMinute int    `json:"start_minute"`
+			EndMinute   int    `json:"end_minute"`
+			Weekdays    string `json:"weekdays"`
+			ServiceTierPrice
+		}
+		if len(tiersJSON) > 0 && string(tiersJSON) != "null" {
+			if err := json.Unmarshal(tiersJSON, &tiers); err != nil {
 				return pricingRule{}, err
 			}
-			rule.tiers = append(rule.tiers, t)
 		}
-		tr.Close()
-		if err := tr.Err(); err != nil {
-			return pricingRule{}, err
-		}
-		// Load time-based pricing overrides (ordered by created_at ascending so the
-		// last match wins when multiple rules overlap).
-		rr, err := s.db.Query(ctx, `select start_minute,end_minute,weekdays,input_per_million,cached_input_per_million,output_per_million from pricing_time_rules where model=$1 and enabled order by created_at`, model)
-		if err != nil {
-			return pricingRule{}, err
-		}
-		for rr.Next() {
-			var tr pricingTimeRule
-			if err := rr.Scan(&tr.startMinute, &tr.endMinute, &tr.weekdays, &tr.input, &tr.cachedInput, &tr.output); err != nil {
-				rr.Close()
+		if len(timeRulesJSON) > 0 && string(timeRulesJSON) != "null" {
+			if err := json.Unmarshal(timeRulesJSON, &timeRules); err != nil {
 				return pricingRule{}, err
 			}
-			rule.timeRules = append(rule.timeRules, tr)
 		}
-		rr.Close()
-		if err := rr.Err(); err != nil {
-			return pricingRule{}, err
+		for _, t := range tiers {
+			rule.tiers = append(rule.tiers, pricingTier{fromTokens: t.FromTokens, input: t.InputPerMillion, cachedInput: t.CachedInputPerMillion, output: t.OutputPerMillion})
+		}
+		for _, r := range timeRules {
+			rule.timeRules = append(rule.timeRules, pricingTimeRule{startMinute: r.StartMinute, endMinute: r.EndMinute, weekdays: r.Weekdays, input: r.InputPerMillion, cachedInput: r.CachedInputPerMillion, output: r.OutputPerMillion})
 		}
 		return rule, nil
 	})

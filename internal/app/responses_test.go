@@ -2,6 +2,8 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -338,6 +340,67 @@ func TestChatCompletionsToResponsesIncomplete(t *testing.T) {
 	}
 	if response.IncompleteDetail.Reason != "max_output_tokens" {
 		t.Fatalf("incomplete_details = %+v, want max_output_tokens", response.IncompleteDetail)
+	}
+}
+
+func TestResponsesFlushBeforeReadingNextChunk(t *testing.T) {
+	const chunk = `data: {"model":"test","choices":[{"delta":{"content":"hello"}}]}` + "\n\n"
+	w := &eventFlushRecorder{ResponseRecorder: httptest.NewRecorder()}
+	tail := firstTokenReadFunc(func([]byte) (int, error) {
+		if len(w.flushBytes) != 1 || w.flushBytes[0] != w.Body.Len() || !strings.Contains(w.Body.String(), `"delta":"hello"`) {
+			t.Fatalf("first text not flushed with its opening events: offsets=%v body=%s", w.flushBytes, w.Body)
+		}
+		return 0, io.EOF
+	})
+	resp := &http.Response{Body: io.NopCloser(io.MultiReader(strings.NewReader(chunk), tail))}
+	if _, err := streamChatCompletionsToResponses(w, resp, "resp_test", responsesEcho{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.flushBytes) != 2 || w.flushBytes[1] != w.Body.Len() || !strings.Contains(w.Body.String(), "event: response.completed") {
+		t.Fatalf("terminal events not flushed: offsets=%v body=%s", w.flushBytes, w.Body)
+	}
+}
+
+func TestResponsesTextDeltasPreserveEscapesAndClearReusedFields(t *testing.T) {
+	const escaped = `"\"\\\n\u003c\u2028\ud83d\ude80"`
+	for _, tc := range []struct {
+		name   string
+		frames []string
+	}{
+		{"CommandCode", []string{`{"type":"text-delta","text":` + escaped + `,"delta":"extension"}`, `{broken`, `{"type":"text-delta","text":"last"}`, `{"type":"finish"}`}},
+		{"Chat", []string{`{"choices":[{"delta":{"content":` + escaped + `}},{"delta":{"content":"ignored"}}]}`, `{broken`, `{"choices":[{"delta":{}}]}`, `{"choices":[{"delta":{"content":"last"}}]}`}},
+		{"Anthropic", []string{`{"type":"message_start","message":{"model":"test"}}`, `{"type":"content_block_start","index":0,"content_block":{"type":"text"}}`, `{"type":"content_block_delta","delta":{"type":"text_delta","text":` + escaped + `}}`, `{broken`, `{"type":"ping"}`, `{"type":"content_block_delta","delta":{"type":"text_delta","text":"last"}}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			body := "data: " + strings.Join(tc.frames, "\r\n\r\ndata: ") + "\r\n\r\n"
+			if _, err := streamChatCompletionsToResponses(rec, streamBody(t, body), "resp_test", responsesEcho{}); err != nil {
+				t.Fatal(err)
+			}
+			var deltas []string
+			for _, frame := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n\n") {
+				name, data, ok := strings.Cut(frame, "\ndata: ")
+				var event struct{ Type, Delta string }
+				if !ok || json.Unmarshal([]byte(data), &event) != nil || name != "event: "+event.Type {
+					t.Fatalf("invalid SSE frame: %s", frame)
+				}
+				if event.Type == "response.output_text.delta" {
+					deltas = append(deltas, event.Delta)
+				}
+			}
+			if len(deltas) != 2 || deltas[0] != "\"\\\n<\u2028🚀" || deltas[1] != "last" {
+				t.Fatalf("text deltas = %q", deltas)
+			}
+		})
+	}
+}
+
+func TestResponsesRetainsUsageOnWriteError(t *testing.T) {
+	const chunk = `data: {"choices":[{"delta":{"content":"hi"}}],"usage":{"prompt_tokens":4,"completion_tokens":1}}` + "\n\n"
+	w := &quotaFailWriter{header: make(http.Header), failAt: 1}
+	st, err := streamChatCompletionsToResponses(w, streamBody(t, chunk), "resp_test", responsesEcho{})
+	if !errors.Is(err, io.ErrClosedPipe) || !st.usageComplete || st.prompt != 4 || st.completion != 1 {
+		t.Fatalf("stats=%+v error=%v", st, err)
 	}
 }
 

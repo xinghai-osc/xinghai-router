@@ -3,7 +3,7 @@ import { CalendarDays, ChevronDown, ScrollText, Search } from 'lucide-vue-next'
 import {
   PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger,
 } from 'reka-ui'
-import { endpoints, type RequestLog, type UsageLog, type UsageStats } from '~/src/api'
+import { endpoints, type RequestLog, type UsageLog, type UsageLogPage, type UsageStats } from '~/src/api'
 import { formatCompact, formatDateTime, formatMoney, formatNumber, shortId } from '~/src/format'
 
 definePageMeta({ layout: 'console', middleware: 'console-auth' })
@@ -132,17 +132,13 @@ function filterParams(): URLSearchParams {
   return params
 }
 
+let appliedFilters = filterParams().toString()
+
 function logsQuery(): string {
-  const params = filterParams()
+  const params = new URLSearchParams(appliedFilters)
   params.set('page', String(page.value))
   params.set('page_size', pageSize.value)
-  return `?${params.toString()}`
-}
-
-function statsQuery(): string {
-  const params = filterParams()
-  const query = params.toString()
-  return query ? `?${query}` : ''
+  return params.toString()
 }
 
 const EMPTY_STATS: UsageStats = {
@@ -160,24 +156,46 @@ const EMPTY_STATS: UsageStats = {
   avg_first_token_ms: null,
 }
 
-const usage = useResource(() => endpoints.getUsageLogs(logsQuery()), {
-  data: [] as UsageLog[], total: 0, page: 1, page_size: 50,
-}, { immediate: false })
-const stats = useResource(() => endpoints.getUsageStats(statsQuery()), EMPTY_STATS, { immediate: false })
-const requests = useResource(() => endpoints.getRequestLogs(), { data: [] as RequestLog[] }, { immediate: false })
+const initialPage: UsageLogPage = { data: [], has_more: false, page: 1, page_size: 50 }
+const usage = useQueryResource<UsageLogPage>(endpoints.getUsageLogPage, initialPage)
+const stats = useQueryResource(endpoints.getUsageStats, EMPTY_STATS)
+const requests = useQueryResource((_query, signal) => endpoints.getRequestLogs(signal), { data: [] as RequestLog[] })
+
+function loadUsage(refreshList = false, refreshStats = false) {
+  return Promise.all([
+    usage.load(logsQuery(), refreshList),
+    stats.load(appliedFilters ? `?${appliedFilters}` : '', refreshStats),
+  ])
+}
 
 onMounted(() => {
   watch([allowed, tab], ([canRead, activeTab]) => {
-    if (!canRead) return
-    if (activeTab === 'usage') {
-      void Promise.all([usage.load(), stats.load()])
+    if (!canRead) {
+      usage.reset()
+      stats.reset()
+      requests.reset()
+      detailTarget.value = null
+    } else if (activeTab === 'usage') {
+      void loadUsage()
     } else {
-      void requests.load()
+      void requests.load('')
     }
   }, { immediate: true })
 })
 
-const totalPages = computed(() => Math.max(1, Math.ceil(usage.data.value.total / Math.max(1, usage.data.value.page_size))))
+const hasNextPage = computed(() => {
+  const list = usage.data.value
+  return 'has_more' in list ? list.has_more : list.page * list.page_size < list.total
+})
+const exactTotal = computed(() => stats.pending.value || stats.error.value ? null : stats.data.value.total_requests)
+const pageLabel = computed(() => {
+  const { page, page_size } = usage.data.value
+  if (exactTotal.value != null) {
+    const pages = Math.max(1, Math.ceil(exactTotal.value / page_size))
+    if (page <= pages && (page < pages) === hasNextPage.value) return t('admin.pageOf', { page, pages })
+  }
+  return t('common.page', { page })
+})
 
 const statTiles = computed(() => [
   { key: 'statRequests', value: formatNumber(stats.data.value.total_requests) },
@@ -194,9 +212,11 @@ const statTiles = computed(() => [
   { key: 'statAvgFirstToken', value: stats.data.value.avg_first_token_ms == null ? t('common.none') : t('admin.firstTokenMs', { value: Math.round(stats.data.value.avg_first_token_ms) }) },
 ])
 
-async function applyFilters() {
+function applyFilters() {
+  if (!allowed.value) return
   page.value = 1
-  await Promise.all([usage.refresh(), stats.refresh()])
+  appliedFilters = filterParams().toString()
+  return loadUsage(true, true)
 }
 
 async function resetFilters() {
@@ -211,13 +231,19 @@ async function resetFilters() {
   await applyFilters()
 }
 
-async function goToPage(next: number) {
-  if (next < 1 || next > totalPages.value) return
+function goToPage(next: number) {
+  const current = usage.data.value.page
+  if (!allowed.value || usage.pending.value || usage.error.value || next < 1 || Math.abs(next - current) !== 1) return
+  if (next > current && !hasNextPage.value) return
   page.value = next
-  await usage.refresh()
+  return usage.load(logsQuery(), true)
 }
 
-watch(pageSize, applyFilters)
+watch(pageSize, () => {
+  if (!allowed.value) return
+  page.value = 1
+  void usage.load(logsQuery(), true)
+})
 
 const statusTone = (code: number): 'danger' | 'warn' | 'success' =>
   (code >= 400 ? 'danger' : code >= 300 ? 'warn' : 'success')
@@ -327,7 +353,7 @@ const detailOpen = computed({
                 :class="advancedOpen && 'rotate-180'"
               />
             </UiButton>
-            <UiButton size="sm" class="sm:mb-1" @click="applyFilters">
+            <UiButton size="sm" class="sm:mb-1" @click="applyFilters()">
               <Search class="size-4" />
               {{ t('common.search') }}
             </UiButton>
@@ -383,8 +409,7 @@ const detailOpen = computed({
                 <th class="num">{{ t('admin.statPromptTokens') }}</th>
                 <th class="num">{{ t('admin.statCachedTokens') }}</th>
                 <th class="num">{{ t('admin.statCompletionTokens') }}</th>
-                <th class="num">{{ t('admin.firstToken') }}</th>
-                <th class="num">{{ t('admin.duration') }}</th>
+                <th>{{ t('admin.logTiming') }}</th>
                 <th class="num">{{ t('admin.cost') }}</th>
                 <th>{{ t('admin.errorDetail') }}</th>
                 <th>{{ t('common.detail') }}</th>
@@ -406,8 +431,7 @@ const detailOpen = computed({
                 <td class="num">{{ formatNumber(log.prompt_tokens) }}</td>
                 <td class="num">{{ formatNumber(log.cached_prompt_tokens) }}</td>
                 <td class="num">{{ formatNumber(log.completion_tokens) }}</td>
-                <td class="num">{{ log.first_token_ms == null ? t('common.none') : t('admin.firstTokenMs', { value: log.first_token_ms }) }}</td>
-                <td class="num">{{ t('admin.durationMs', { value: log.duration_ms }) }}</td>
+                <td><ConsoleLogTiming :log="log" /></td>
                 <td class="num">
                   <span class="inline-flex items-center justify-end gap-1.5">
                     {{ formatMoney(log.cost, 4) }}
@@ -428,37 +452,38 @@ const detailOpen = computed({
             </tbody>
           </UiTable>
 
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-3">
-            <p class="text-[13px] text-muted">{{ t('common.totalItems', { total: usage.data.value.total }) }}</p>
-            <div class="flex items-center gap-2">
-              <UiButton
-                variant="secondary"
-                size="sm"
-                :disabled="usage.data.value.page <= 1"
-                @click="goToPage(usage.data.value.page - 1)"
-              >
-                {{ t('common.prev') }}
-              </UiButton>
-              <span class="numeric text-[13px] text-muted">
-                {{ t('admin.pageOf', { page: usage.data.value.page, pages: totalPages }) }}
-              </span>
-              <UiButton
-                variant="secondary"
-                size="sm"
-                :disabled="usage.data.value.page >= totalPages"
-                @click="goToPage(usage.data.value.page + 1)"
-              >
-                {{ t('common.next') }}
-              </UiButton>
-            </div>
-          </div>
         </ConsoleOpsListState>
+
+        <div v-if="usage.data.value !== initialPage && !usage.pending.value && !usage.error.value" class="flex flex-wrap items-center gap-3 pt-3">
+          <p v-if="exactTotal != null" class="text-[13px] text-muted">{{ t('common.totalItems', { total: exactTotal }) }}</p>
+          <div class="ml-auto flex items-center gap-2">
+            <UiButton
+              variant="secondary"
+              size="sm"
+              :disabled="usage.data.value.page <= 1"
+              @click="goToPage(usage.data.value.page - 1)"
+            >
+              {{ t('common.prev') }}
+            </UiButton>
+            <span class="numeric text-[13px] text-muted">
+              {{ pageLabel }}
+            </span>
+            <UiButton
+              variant="secondary"
+              size="sm"
+              :disabled="!hasNextPage"
+              @click="goToPage(usage.data.value.page + 1)"
+            >
+              {{ t('common.next') }}
+            </UiButton>
+          </div>
+        </div>
       </div>
 
       <div v-else class="space-y-4 pt-4">
         <ConsoleOpsPageHeader>
           <template #actions>
-            <UiButton variant="secondary" size="sm" @click="requests.refresh()">{{ t('common.refresh') }}</UiButton>
+            <UiButton variant="secondary" size="sm" @click="requests.load('', true)">{{ t('common.refresh') }}</UiButton>
           </template>
         </ConsoleOpsPageHeader>
 
@@ -484,8 +509,7 @@ const detailOpen = computed({
                 <th class="num">{{ t('admin.statPromptTokens') }}</th>
                 <th class="num">{{ t('admin.statCompletionTokens') }}</th>
                 <th class="num">{{ t('admin.statTotalTokens') }}</th>
-                <th class="num">{{ t('admin.firstToken') }}</th>
-                <th class="num">{{ t('admin.duration') }}</th>
+                <th>{{ t('admin.logTiming') }}</th>
                 <th>{{ t('admin.errorCode') }}</th>
                 <th>{{ t('admin.errorDetail') }}</th>
                 <th>{{ t('common.detail') }}</th>
@@ -504,8 +528,7 @@ const detailOpen = computed({
                 <td class="num">{{ formatNumber(log.prompt_tokens) }}</td>
                 <td class="num">{{ formatNumber(log.completion_tokens) }}</td>
                 <td class="num">{{ formatNumber(log.total_tokens) }}</td>
-                <td class="num">{{ log.first_token_ms == null ? t('common.none') : t('admin.firstTokenMs', { value: log.first_token_ms }) }}</td>
-                <td class="num">{{ t('admin.durationMs', { value: log.duration_ms }) }}</td>
+                <td><ConsoleLogTiming :log="log" /></td>
                 <td class="text-muted">{{ log.error_code || '—' }}</td>
                 <td>
                   <div v-if="log.error_code || log.error_detail || log.status_code >= 400" class="space-y-1">

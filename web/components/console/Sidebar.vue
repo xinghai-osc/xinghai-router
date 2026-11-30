@@ -30,7 +30,7 @@ function isActive(to: string) {
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
-    <div :class="['flex h-22 shrink-0 items-center', collapsed ? 'justify-center px-2' : 'px-6']">
+    <div :class="['flex h-16 shrink-0 items-center', collapsed ? 'justify-center px-2' : 'px-6']">
       <SiteLogo :name="siteName" :icon-url="iconUrl" :compact="collapsed" class="max-w-full" />
     </div>
 
@@ -39,7 +39,7 @@ function isActive(to: string) {
         <template #trigger>
           <button
             type="button"
-            :class="['flex w-full items-center gap-3 rounded-2xl border border-line/70 bg-paper/60 py-3.5 text-left transition-colors duration-150 ease-out hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay disabled:cursor-wait disabled:opacity-60', collapsed ? 'justify-center px-1' : 'px-3']"
+            :class="['flex w-full items-center gap-3 rounded-control border border-line bg-paper py-2.5 text-left transition-colors duration-150 ease-out hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay disabled:cursor-wait disabled:opacity-60', collapsed ? 'justify-center px-1' : 'px-3']"
             :aria-label="t('console.workspaceSwitch')"
             :title="t('console.workspaceSwitch')"
             :disabled="!workspaceReady || workspaceLoading"
@@ -73,7 +73,7 @@ function isActive(to: string) {
           :key="item.to"
           :to="item.to"
           :class="[
-            'console-nav-link group relative flex min-h-11 items-center gap-3 rounded-xl text-[13px] leading-5 transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-clay',
+            'console-nav-link group relative flex min-h-11 items-center gap-3 rounded-control text-[13px] leading-5 transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-clay',
             collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5',
             isActive(item.to) ? 'bg-clay-soft font-semibold text-clay' : 'text-muted hover:bg-sunken hover:text-ink',
           ]"

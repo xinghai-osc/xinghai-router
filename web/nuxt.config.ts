@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { legalVersion } from './lib/legal-version.mjs'
 import en from './src/locales/en/site'
@@ -24,7 +25,9 @@ export default defineNuxtConfig({
   },
   css: ['~/assets/css/main.css'],
   components: [{ path: '~/components', pathPrefix: true }],
+  experimental: { payloadExtraction: false },
   app: {
+    buildAssetsDir: '/_nuxt/v2/',
     pageTransition: { name: 'page' },
     head: {
       link: [],
@@ -64,6 +67,8 @@ export default defineNuxtConfig({
     },
   },
   nitro: {
+    serveStatic: true,
+    publicAssets: [{ baseURL: '/_nuxt/v2/site/', dir: fileURLToPath(new URL('./public/', import.meta.url)) }],
     prerender: {
       routes: seoRoutes,
       crawlLinks: false,

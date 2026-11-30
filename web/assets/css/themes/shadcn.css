@@ -3,8 +3,8 @@
   --surface: #ffffff;
   --sunken: #f4f4f5;
   --ink: #09090b;
-  --muted: #71717a;
-  --faint: #a1a1aa;
+  --muted: #606069;
+  --faint: #6a6a74;
   --line: #e4e4e7;
   --line-strong: #d4d4d8;
 
@@ -17,7 +17,7 @@
   --success-soft: #f0fdf4;
   --warn: #a16207;
   --warn-soft: #fefce8;
-  --danger: #dc2626;
+  --danger: #ce2525;
   --danger-soft: #fef2f2;
 
   --overlay: rgb(9 9 11 / 0.4);
@@ -26,6 +26,9 @@
   --page-glow: none;
   --shimmer-highlight: rgb(255 255 255 / 0.7);
 
+  --glass-panel-opacity: 100%;
+  --glass-sheen: none;
+  --glass-rim-soft: transparent;
   --radius-control-token: 6px;
   --radius-card-token: 8px;
   --radius-button-token: 6px;
@@ -37,11 +40,11 @@
 
 :root[data-preset='shadcn'][data-theme='dark'] {
   --paper: #09090b;
-  --surface: #09090b;
-  --sunken: #18181b;
+  --surface: #151517;
+  --sunken: #202023;
   --ink: #fafafa;
-  --muted: #a1a1aa;
-  --faint: #71717a;
+  --muted: #b4b4bc;
+  --faint: #91919c;
   --line: #27272a;
   --line-strong: #3f3f46;
 
@@ -60,6 +63,25 @@
   --overlay: rgb(0 0 0 / 0.7);
   --shadow-pop: 0 10px 30px -12px rgb(0 0 0 / 0.65);
   --shimmer-highlight: rgb(255 255 255 / 0.06);
+}
+
+:root[data-preset='shadcn'] :is(.glass-control, .ui-card, .ui-table, [class*='rounded-card'][class*='bg-surface'], .console-sidebar, #console-mobile-nav) {
+  background-image: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-preset='shadcn'] .glass-control {
+  background-color: var(--glass-fill, var(--surface));
+  border-radius: var(--radius-control-token);
+}
+
+:root[data-preset='shadcn'] .glass-control:where(button, a):hover {
+  background-color: var(--sunken);
+}
+
+:root[data-preset='shadcn'] .ui-button-primary:hover {
+  background-color: var(--clay-hover);
 }
 
 :root[data-preset='shadcn'] .ui-card {

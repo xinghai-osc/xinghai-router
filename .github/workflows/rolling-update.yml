@@ -1,0 +1,86 @@
+name: Rolling update
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/rolling-update.yml'
+      - 'deploy/**'
+      - 'docker-compose.rolling.yml'
+      - 'Dockerfile'
+      - 'cmd/router/**'
+      - 'internal/app/lifecycle*'
+      - 'tests/test_rolling_update.py'
+      - 'tests/rolling_fake_docker.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/rolling-update.yml'
+      - 'deploy/**'
+      - 'docker-compose.rolling.yml'
+      - 'Dockerfile'
+      - 'cmd/router/**'
+      - 'internal/app/lifecycle*'
+      - 'tests/test_rolling_update.py'
+      - 'tests/rolling_fake_docker.py'
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: router
+          POSTGRES_USER: router
+          POSTGRES_PASSWORD: ci-only-password
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+      redis:
+        image: redis:7-alpine
+    env:
+      DATABASE_URL: postgres://router:ci-only-password@pg:5432/router?sslmode=disable
+      REDIS_URL: redis://cache:6379/0
+      ENCRYPTION_KEY: ci-only-ephemeral-encryption-key
+      ROUTER_IMAGE: rolling-ci:before
+      ROLLING_PORT: '28080'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise rollout failure paths
+        run: python3 -B -m unittest discover -s tests -p 'test_rolling_update.py' -v
+      - name: Start an isolated two-replica gateway
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          REDIS_CONTAINER: ${{ job.services.redis.id }}
+        run: |
+          touch "$RUNNER_TEMP/rolling.env"
+          dc() { docker compose --env-file "$RUNNER_TEMP/rolling.env" -p rolling-ci -f docker-compose.rolling.yml "$@"; }
+          docker build --target router -t rolling-ci:before .
+          docker build -t rolling-ci:after - <<< $'FROM rolling-ci:before\nLABEL ci.release=after'
+          dc create haproxy
+          docker network connect --alias pg rolling-ci_rolling "$PG_CONTAINER"
+          docker network connect --alias cache rolling-ci_rolling "$REDIS_CONTAINER"
+          dc up -d --no-build --pull never --wait --wait-timeout 180
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 "http://127.0.0.1:$ROLLING_PORT/model-catalog" -o /dev/null
+      - name: Check gateway traffic across both replacements
+        run: |
+          dc() { docker compose --env-file "$RUNNER_TEMP/rolling.env" -p rolling-ci -f docker-compose.rolling.yml "$@"; }
+          proxy=$(dc ps -q haproxy)
+          printf '%s\n' '#!/bin/sh' 'exec docker exec "$2" wget -q -T 5 -O /dev/null http://127.0.0.1:8080/model-catalog' > "$RUNNER_TEMP/accept"
+          chmod 700 "$RUNNER_TEMP/accept"
+          (
+            while [[ ! -e "$RUNNER_TEMP/rollout-done" ]]; do
+              curl -fsS --max-time 3 "http://127.0.0.1:$ROLLING_PORT/model-catalog" -o /dev/null || exit 1
+              sleep 0.1
+            done
+          ) &
+          traffic=$!
+          trap 'touch "$RUNNER_TEMP/rollout-done"' EXIT
+          deploy/rolling-update.sh --env-file "$RUNNER_TEMP/rolling.env" --project-name rolling-ci --local --accept-hook "$RUNNER_TEMP/accept" rolling-ci:after
+          touch "$RUNNER_TEMP/rollout-done"
+          wait "$traffic"
+          test "$proxy" = "$(dc ps -q haproxy)"
+          target=$(docker image inspect -f '{{.Id}}' rolling-ci:after)
+          for node in router-a router-b; do
+            test "$target" = "$(docker inspect -f '{{.Image}}' "$(dc ps -q "$node")")"
+          done

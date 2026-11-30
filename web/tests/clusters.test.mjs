@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as frontendVersion from '../src/frontend-version.ts'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
 
@@ -78,6 +79,7 @@ function fixture(allowed = true, admin = true, { script, template } = clusterPag
   const api = evaluate(apiSource, context)
   context.require = name => {
     if (name === 'vue') return vue
+    if (name === '~/src/frontend-version') return frontendVersion
     if (name === '~/src/api' || name === '../src/api') return api
     if (name === 'lucide-vue-next') return { Server: { render: () => vue.h('span') } }
     throw new Error(`Unexpected module ${name}`)

@@ -61,7 +61,7 @@ NODE_DEPLOYMENT_TARGETS='[{"ssh_host":"node.example.com","ssh_port":22,"ssh_user
 
 ### 单实例与多副本部署边界
 
-双副本 HAProxy 部署、顺序更新、排空与回滚步骤见 [滚动更新与应用迁移](docs/rolling-updates.md)，使用独立的 [滚动 Compose 模板](docker-compose.rolling.yml)。
+已运行 `router-a`、`router-b` 和 HAProxy 的集群可用[滚动更新脚本](deploy/rolling-update.sh)逐台发布。每台通过 HAProxy 就绪检查和业务验收后才继续，旧请求沿用应用的排空协议。首次从单实例切入、部署前提及回退步骤见[滚动更新与应用迁移](docs/rolling-updates.md)。
 
 | 配置 | 单实例 `single`（默认） | 集群 `cluster` |
 | --- | --- | --- |
@@ -105,11 +105,21 @@ The Vue 3 management console is in `web/`. Start the Go service first, then run:
 
 ```sh
 cd web
-npm install
-npm run dev
+pnpm install --frozen-lockfile
+API_INTERNAL_URL=http://127.0.0.1:8080 pnpm run dev
 ```
 
-Open `http://localhost:5173/auth` and create an account or sign in with email and password. The first registered account is a normal user; the administrator is bootstrapped from `BOOTSTRAP_ADMIN_EMAIL`/`BOOTSTRAP_ADMIN_PASSWORD` in the environment (see `.env.example`). Later public registrations create normal user accounts; administrators can promote users or grant individual permissions. Browser sessions use server-managed seven-day HttpOnly cookies (Secure by default); JavaScript never receives the session credential. Local HTTP development requires explicitly setting `SESSION_COOKIE_SECURE=false` on the router. Upgrades revoke old browser sessions once; see [security migration](SECURITY_MIGRATION.md). Nuxt proxies browser requests from `/api/*` to `http://127.0.0.1:8080/*`, so this development setup does not require a CORS policy. `npm run generate` emits prerendered HTML for the public home and authentication pages; deploy the Nuxt `.output` directory for the full application.
+Open `http://localhost:5173/auth` and create an account or sign in with email and password. The first registered account is a normal user; the administrator is bootstrapped from `BOOTSTRAP_ADMIN_EMAIL`/`BOOTSTRAP_ADMIN_PASSWORD` in the environment (see `.env.example`). Later public registrations create normal user accounts; administrators can promote users or grant individual permissions. Browser sessions use server-managed seven-day HttpOnly cookies (Secure by default); JavaScript never receives the session credential. Local HTTP development requires explicitly setting `SESSION_COOKIE_SECURE=false` on the router. Upgrades revoke old browser sessions once; see [security migration](SECURITY_MIGRATION.md). Nuxt proxies browser requests from `/api/*` to `http://127.0.0.1:8080/*`, so this development setup does not require a CORS policy. `pnpm run generate` emits single-version static pages for preview.
+
+For the production frontend, install both apps and build from the repository root:
+
+```sh
+(cd web-legacy && pnpm install --frozen-lockfile)
+(cd web && pnpm install --frozen-lockfile && pnpm run build && pnpm run test:frontend-dispatch)
+API_INTERNAL_URL=http://127.0.0.1:8080 HOST=127.0.0.1 PORT=3000 node web/.output/server/index.mjs
+```
+
+Deploy the entire `web/.output` directory. The entry serves the frontend chosen by the public `/site-settings` response at the original URL. A missing or unavailable setting selects V2. Use `docker compose build web` for the same bundle in the Web image. For a split rolling deployment, point `API_INTERNAL_URL` at the stable HAProxy address. Route HTML to the Node entry. When retaining old hashed assets at the edge, publish both `web/.output/public/_nuxt/v2/` and `web/.output/v1/public/_nuxt/v1/` under their original URL prefixes.
 
 The service performs migrations automatically at startup. `base_url` for a channel must be an HTTPS origin or path prefix without `/v1`; for example, `https://api.openai.com`. Loopback HTTP URLs are also accepted for local services such as Ollama, for example `http://127.0.0.1:11434`. Channel credential storage remains `plaintext` by default for operational compatibility. Opt in with `CHANNEL_CREDENTIAL_STORAGE=encrypted` and explicitly migrate existing rows as described in [SECURITY_MIGRATION.md](SECURITY_MIGRATION.md). Encrypted channel, merchant and service secrets depend on `ENCRYPTION_KEY`; keep it stable and securely backed up.
 

@@ -1,4 +1,10 @@
 export default {
+  frontendVersion: 'Frontend version',
+  runningFrontendVersion: 'This page is running {version}',
+  defaultFrontendVersion: 'Default frontend version',
+  frontendVersionHint: 'Saving applies the selection site-wide. Open pages switch when refreshed.',
+  frontendV2: 'V2 · New interface',
+  frontendV1: 'V1 · Classic interface',
   rewardRiskRange: 'Range: {min}–{max}',
   rewardRiskSettings: 'Risk settings',
   rewardRiskLead: 'Review reward abuse using account, browser and network signals. Changes apply to future decisions.',

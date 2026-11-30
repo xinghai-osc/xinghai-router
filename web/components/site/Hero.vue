@@ -42,7 +42,7 @@ const capabilities = [
             {{ t('site.heroBadge') }}
           </p>
 
-          <h1 class="animate-hero-enter mt-7 max-w-2xl text-balance font-sans text-5xl font-semibold leading-[0.98] tracking-normal text-ink sm:text-6xl xl:text-7xl [animation-delay:80ms]">
+          <h1 class="animate-hero-enter mt-7 max-w-2xl text-balance display text-5xl text-ink sm:text-6xl xl:text-7xl [animation-delay:80ms]">
             <span class="block">{{ t('site.heroTitleLine1') }}</span>
             <span class="relative mt-2 inline-block text-clay">
               {{ t('site.heroTitleLine2') }}<span aria-hidden="true">.</span>
@@ -76,7 +76,6 @@ const capabilities = [
         </div>
 
         <div class="animate-hero-enter relative min-w-0 [animation-delay:180ms]">
-          <div class="pointer-events-none absolute -inset-5 -z-10 rounded-[32px] border border-clay/10 bg-clay-soft/25" aria-hidden="true" />
           <SiteGatewayPreview :models="models" :loading="catalogLoading" />
 
           <details class="group mt-3 overflow-hidden rounded-card border border-line bg-surface/75" @toggle.once="renderCodeSample = true">
@@ -118,9 +117,8 @@ const capabilities = [
 
 .hero-grid {
   background-image:
-    linear-gradient(color-mix(in srgb, var(--line) 45%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--line) 45%, transparent) 1px, transparent 1px);
-  background-size: 56px 56px;
+    radial-gradient(circle, var(--line-strong) 1px, transparent 1px);
+  background-size: 20px 20px;
   mask-image: linear-gradient(to bottom, transparent, var(--ink) 18%, transparent 88%);
   opacity: 0.55;
 }

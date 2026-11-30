@@ -45,5 +45,5 @@ func (s *Service) nativeInference(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx = context.WithValue(ctx, nativeInferencePathKey{}, path)
-	s.proxyChatCompletions(w, r.WithContext(ctx), body, req.Model, req.Stream, req.MaxTokens, nil, streamResponseDirect, nil, nil, nil, nil)
+	s.proxyScannedChat(w, r.WithContext(ctx), body, req, time.Now(), nil, streamResponseDirect, nil, nil, nil, nil)
 }

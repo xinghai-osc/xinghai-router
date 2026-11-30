@@ -3,6 +3,11 @@
 .env
 .env.*
 **/node_modules
+web-legacy/.nuxt
+web-legacy/.output
+web-legacy/dist
+web-legacy/tmp.*
+web-legacy/test-*.png
 web/.nuxt
 web/.output
 web/dist

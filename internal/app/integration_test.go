@@ -106,6 +106,34 @@ func mustCrypt(t *testing.T, value string) string {
 	return out
 }
 
+func TestIntegrationSiteFrontendVersion(t *testing.T) {
+	s := integrationService(t, rewardRiskIntegrationPool(t))
+	userID, _ := integrationUser(t, s.db, "site-settings@example.test", 0)
+	token, _, err := s.createSessionToken(t.Context(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := &http.Cookie{Name: sessionCookieName, Value: token}
+	const admin = "/admin/site-settings"
+	const switchToV1 = `{"name":"Site","frontend_version":"v1"}`
+	checkVersion := func(method, path, body string, session *http.Cookie, want string) {
+		t.Helper()
+		result := rewardRiskJSON(t, authSecurityRequest(s, method, path, body, session), http.StatusOK)
+		if result["frontend_version"] != want {
+			t.Fatalf("%s %s frontend_version=%v, want %s", method, path, result["frontend_version"], want)
+		}
+	}
+	checkVersion("GET", "/site-settings", "", nil, "v2")
+	rewardRiskJSON(t, authSecurityRequest(s, "PUT", admin, switchToV1, cookie), http.StatusForbidden)
+	rewardRiskExec(t, s, `insert into user_permissions(user_id,permission) values($1,'system.manage')`, userID)
+	checkVersion("PUT", admin, switchToV1, cookie, "v1")
+	checkVersion("PUT", admin, `{"name":"Updated by old client"}`, cookie, "v1")
+	checkVersion("GET", admin, "", cookie, "v1")
+	checkVersion("GET", "/site-settings", "", nil, "v1")
+	checkVersion("PUT", admin, `{"name":"Site","frontend_version":"v2"}`, cookie, "v2")
+	checkVersion("GET", "/site-settings", "", nil, "v2")
+}
+
 func TestIntegrationMigrateEmptyDatabaseAndIdempotency(t *testing.T) {
 	db, _ := integrationPool(t)
 	defer db.Close()

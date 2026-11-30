@@ -35,6 +35,29 @@ func TestGatewayRequestScanParsesAllPricingFields(t *testing.T) {
 	}
 }
 
+func BenchmarkChatRequestThroughModelCheck(b *testing.B) {
+	ctx := context.WithValue(context.Background(), contextKey{}, keyContext{allowedModels: []string{"other"}})
+	s := &Service{contentPolicyData: newTTLCache[struct{}, contentPolicySnapshot](time.Minute)}
+	s.contentPolicyData.store(struct{}{}, contentPolicySnapshot{Settings: contentPolicySettings{StoreMode: "none", Mode: "off"}})
+	for _, tc := range []struct {
+		name string
+		size int
+	}{{"1KiB", 1024}, {"256KiB", 256 << 10}} {
+		b.Run(tc.name, func(b *testing.B) {
+			body := `{"model":"test","stream":true,"messages":[{"role":"user","content":"` + strings.Repeat("a", tc.size) + `"}]}`
+			b.ReportAllocs()
+			for b.Loop() {
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+				w := httptest.NewRecorder()
+				s.chatCompletions(w, req)
+				if w.Code != http.StatusForbidden {
+					b.Fatalf("status = %d", w.Code)
+				}
+			}
+		})
+	}
+}
+
 func TestIsGatewayPath(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/v1/chat/completions":         true,

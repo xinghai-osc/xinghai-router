@@ -146,7 +146,38 @@ func (f firstTokenFunction) hasOutput() bool {
 	return strings.TrimSpace(f.Name) != "" || strings.TrimSpace(f.Arguments) != ""
 }
 
+func compactTextOutput(data []byte) (visible, recognized bool) {
+	for _, shape := range [...]struct{ prefix, suffix string }{
+		{`{"choices":[{"delta":{"content":"`, `"}}]}`},
+		{`{"type":"response.output_text.delta","delta":"`, `"}`},
+		{`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"`, `"}}`},
+	} {
+		text, ok := bytes.CutPrefix(data, []byte(shape.prefix))
+		if !ok {
+			continue
+		}
+		text, ok = bytes.CutSuffix(text, []byte(shape.suffix))
+		if !ok {
+			break
+		}
+		for _, c := range text {
+			if c < ' ' || c == '"' || c == '\\' {
+				return false, false
+			}
+		}
+		return len(bytes.TrimSpace(text)) != 0, true
+	}
+	return false, false
+}
+
 func hasStreamOutput(data []byte, eventType string) bool {
+	if visible, recognized := compactTextOutput(data); recognized {
+		return visible
+	}
+	return decodeStreamOutput(data, eventType)
+}
+
+func decodeStreamOutput(data []byte, eventType string) bool {
 	var event struct {
 		Type    string          `json:"type"`
 		Delta   json.RawMessage `json:"delta"`

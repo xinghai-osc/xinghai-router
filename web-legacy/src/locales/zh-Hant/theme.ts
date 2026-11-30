@@ -1,0 +1,18 @@
+export default {
+  marginLabel: '映間',
+  marginHint: '編輯式排版 · 暖紙與青綠玻璃',
+  liquidLabel: '液態玻璃',
+  liquidHint: '通透折射 · 柔光流體底',
+  newapiLabel: '清新藍',
+  newapiHint: 'New API 風 · 簡潔藍白工作台',
+  shadcnLabel: 'Shadcn',
+  shadcnHint: 'Zinc 中性色 · 簡潔高對比介面',
+  defaultLabel: '默認',
+  defaultHint: '暖紙底色 · 陶土強調',
+  coolLabel: '酷炫',
+  coolHint: '高對比 · 電紫發光',
+  galaxyLabel: '銀河',
+  galaxyHint: '深空靛藍 · 星雲紫',
+  deepseekLabel: '深藍',
+  deepseekHint: 'DeepSeek 風 · 冷白與品牌藍',
+}

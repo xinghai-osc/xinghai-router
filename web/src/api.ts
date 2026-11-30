@@ -247,8 +247,8 @@ export interface Rankings { period: string; models: ModelRanking[]; vendors: Ven
 export type FeaturedLocale = 'zh' | 'zh-Hant' | 'en'
 export type FeaturedCopyField = 'badge' | 'title' | 'body' | 'cta'
 export type FeaturedCopy = Record<FeaturedLocale, Record<FeaturedCopyField, string>>
-export interface SiteSettings { name: string; points_name: string; icon_url: string; announcement: string; homepage_video_url?: string; contact_email?: string; api_base_urls: string[]; auto_disable_failed_channels: boolean; maintenance_mode?: boolean; invitations_enabled?: boolean; registration_email_whitelist_enabled?: boolean; registration_email_alias_blocked?: boolean; featured_enabled: boolean; featured_model: string; featured_copy: FeaturedCopy; captcha_provider?: string; geetest_enabled?: boolean; geetest_captcha_id?: string; corptcha_site_id?: string; email_verification_enabled?: boolean; oauth_providers?: string[]; risk_probe?: RiskProbeSettings }
-export interface AdminSiteSettings { name: string; points_name: string; icon_url: string; announcement: string; homepage_video_url: string; contact_email: string; api_base_urls: string[]; auto_disable_failed_channels: boolean; maintenance_mode: boolean; featured_enabled: boolean; featured_model: string; featured_copy: FeaturedCopy; captcha_provider: string; geetest_captcha_id: string; has_geetest_captcha_key: boolean; corptcha_site_id: string; has_corptcha_secret: boolean; smtp_host: string; smtp_port: string; smtp_username: string; has_smtp_password: boolean; smtp_from: string; public_base_url: string; invitations_enabled: boolean; inviter_reward: string; invitee_reward: string; checkin_base_reward: string; checkin_streak_bonus: string; checkin_max_bonus_days: number; registration_email_whitelist_enabled: boolean; registration_email_whitelist: string[]; registration_email_alias_blocked: boolean }
+export interface SiteSettings { frontend_version?: import('./frontend-version').FrontendVersion; name: string; points_name: string; icon_url: string; announcement: string; homepage_video_url?: string; contact_email?: string; api_base_urls: string[]; auto_disable_failed_channels: boolean; maintenance_mode?: boolean; invitations_enabled?: boolean; registration_email_whitelist_enabled?: boolean; registration_email_alias_blocked?: boolean; featured_enabled: boolean; featured_model: string; featured_copy: FeaturedCopy; captcha_provider?: string; geetest_enabled?: boolean; geetest_captcha_id?: string; corptcha_site_id?: string; email_verification_enabled?: boolean; oauth_providers?: string[]; risk_probe?: RiskProbeSettings }
+export interface AdminSiteSettings { frontend_version?: import('./frontend-version').FrontendVersion; name: string; points_name: string; icon_url: string; announcement: string; homepage_video_url: string; contact_email: string; api_base_urls: string[]; auto_disable_failed_channels: boolean; maintenance_mode: boolean; featured_enabled: boolean; featured_model: string; featured_copy: FeaturedCopy; captcha_provider: string; geetest_captcha_id: string; has_geetest_captcha_key: boolean; corptcha_site_id: string; has_corptcha_secret: boolean; smtp_host: string; smtp_port: string; smtp_username: string; has_smtp_password: boolean; smtp_from: string; public_base_url: string; invitations_enabled: boolean; inviter_reward: string; invitee_reward: string; checkin_base_reward: string; checkin_streak_bonus: string; checkin_max_bonus_days: number; registration_email_whitelist_enabled: boolean; registration_email_whitelist: string[]; registration_email_alias_blocked: boolean }
 export interface Notification { id: string; title: string; content: string; enabled: boolean; sort_order: number; created_at: string; updated_at: string }
 export interface NotificationForm { title: string; content: string; enabled: boolean; sort_order: number }
 export interface Invitation { id: string; name: string; email: string; reward: string; inviter_reward_status: string; invitee_reward_status: string; created_at: string }
@@ -333,6 +333,8 @@ export interface UsageLog {
   usage_facts: UsageFacts | null
   billing_snapshot: Partial<BillingSnapshot> | null
 }
+
+export type UsageLogPage = Page<UsageLog> | { data: UsageLog[]; page: number; page_size: number; has_more: boolean }
 
 export interface UsageStats {
   rpm: number
@@ -1121,7 +1123,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return result
 }
 
-async function get<T>(path: string): Promise<T> { return api<T>(path) }
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> { return api<T>(path, { signal }) }
 async function post<T>(path: string, body?: unknown): Promise<T> { return api<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }) }
 async function put<T>(path: string, body?: unknown): Promise<T> { return api<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }) }
 async function send(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<void> { await api<unknown>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) }) }
@@ -1402,13 +1404,14 @@ export const endpoints = {
   runMigration: (form: MigrateForm) => post<MigrateResult>('/admin/migrate', form),
   getMigrationStatus: () => get<MigrationStatus>('/admin/migrate'),
 
-  getUsageLogs: (query = '') => get<{ data: UsageLog[]; total: number; page: number; page_size: number }>(`/admin/usage-logs${query}`),
-  getUsageStats: (query = '') => get<UsageStats>(`/admin/usage-stats${query}`),
+  getUsageLogs: (query = '', signal?: AbortSignal) => get<Page<UsageLog>>(`/admin/usage-logs${query}`, signal),
+  getUsageLogPage: (params: string, signal?: AbortSignal) => get<UsageLogPage>(`/admin/usage-logs?include_total=0&${params}`, signal),
+  getUsageStats: (query = '', signal?: AbortSignal) => get<UsageStats>(`/admin/usage-stats${query}`, signal),
   getConcurrencyStatus: () => get<ConcurrencyStatus>('/admin/concurrency'),
   getUsageStatsByDimension: (query = '') => get<UsageStatsPage>(`/admin/usage-stats${query}`),
   getRequestAudits: (query = '') => get<{ data: RequestContentAudit[]; total: number; page: number; page_size: number }>(`/admin/request-audits${query}`),
 
-  getRequestLogs: () => get<{ data: RequestLog[] }>('/admin/request-logs'),
+  getRequestLogs: (signal?: AbortSignal) => get<{ data: RequestLog[] }>('/admin/request-logs', signal),
   getAuditLogs: () => get<{ data: AuditLog[] }>('/admin/audit-logs'),
   getModelRoutes: () => get<{ data: ModelRoute[] }>('/admin/model-routes'),
   createModelRoute: (form: Record<string, unknown>) => send('/admin/model-routes', 'POST', form),

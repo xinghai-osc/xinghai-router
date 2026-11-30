@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { clearPublicCache, endpoints, type AdminSiteSettings, type FeaturedCopy, type SiteSettingsForm } from '~/src/api'
 
+import { FRONTEND_VERSION, type FrontendVersion } from '~/src/frontend-version'
+
 definePageMeta({ layout: 'console', middleware: 'console-auth' })
 const { t } = useI18n()
 const { isAdmin } = useAccount()
@@ -14,6 +16,9 @@ const recovery = reactive({ smtp_host: '', smtp_port: '', smtp_username: '', smt
 const recoveryFields = ['smtp_host', 'smtp_port', 'smtp_username', 'smtp_from', 'public_base_url'] as const
 const geetestKey = ref(''); const corptchaSecret = ref(''); const smtpPassword = ref('')
 watch(data, next => { Object.assign(form, { name: next.name, points_name: next.points_name, icon_url: next.icon_url, announcement: next.announcement, homepage_video_url: next.homepage_video_url ?? '', contact_email: next.contact_email, maintenance_mode: next.maintenance_mode, api_base_urls: (next.api_base_urls ?? []).join('\n'), auto_disable_failed_channels: next.auto_disable_failed_channels, captcha_provider: next.captcha_provider, geetest_captcha_id: next.geetest_captcha_id, corptcha_site_id: next.corptcha_site_id, invitations_enabled: next.invitations_enabled, inviter_reward: next.inviter_reward, invitee_reward: next.invitee_reward, checkin_base_reward: next.checkin_base_reward, checkin_streak_bonus: next.checkin_streak_bonus, checkin_max_bonus_days: next.checkin_max_bonus_days, registration_email_whitelist_enabled: next.registration_email_whitelist_enabled, registration_email_whitelist: next.registration_email_whitelist.join('\n'), registration_email_alias_blocked: next.registration_email_alias_blocked, featured_enabled: next.featured_enabled ?? true, featured_model: next.featured_model ?? '', featured_copy: JSON.parse(JSON.stringify(next.featured_copy ?? emptyFeaturedCopy())) }); for (const field of recoveryFields) recovery[field] = next[field]; geetestKey.value = ''; corptchaSecret.value = ''; smtpPassword.value = '' }, { immediate: true })
+const version = ref<FrontendVersion>('v2')
+watch(data, next => { version.value = next.frontend_version ?? 'v2' }, { immediate: true })
+
 async function save() {
   const payload: SiteSettingsForm = {
     ...form,
@@ -32,6 +37,8 @@ async function save() {
     }
     if (smtpPassword.value.trim()) payload.smtp_password = smtpPassword.value
   }
+  const switchVersion = version.value !== (data.value.frontend_version ?? 'v2')
+  if (switchVersion) payload.frontend_version = version.value
   const ok = await run(() => endpoints.updateAdminSiteSettings(payload))
   if (!ok) {
     toast.error(t('common.actionFailed'))
@@ -39,6 +46,10 @@ async function save() {
   }
   clearPublicCache('site-settings')
   toast.success(t('system.siteSettingsSaved'))
+  if (switchVersion) {
+    window.location.reload()
+    return
+  }
   await refresh()
 }
 </script>
@@ -53,6 +64,11 @@ async function save() {
       <UiAlert v-if="error" tone="danger" :title="t('common.loadFailed')">{{ error }}</UiAlert>
       <div v-else-if="pending"><UiSkeleton :rows="5" /></div>
       <form v-else class="space-y-4" @submit.prevent="save">
+        <UiCard :title="t('system.frontendVersion')" :description="t('system.runningFrontendVersion', { version: FRONTEND_VERSION.toUpperCase() })">
+          <UiField for="frontend-version" :label="t('system.defaultFrontendVersion')" :hint="t('system.frontendVersionHint')" class="max-w-lg">
+            <UiSelect v-model="version" :disabled="busy" :options="[{ value: 'v2', label: t('system.frontendV2') }, { value: 'v1', label: t('system.frontendV1') }]" />
+          </UiField>
+        </UiCard>
         <UiCard :title="t('system.basicSection')">
           <div class="grid gap-4 md:grid-cols-2">
             <UiField :label="t('system.siteName')" :hint="t('system.siteNameHint')" required><UiInput v-model="form.name" /></UiField>

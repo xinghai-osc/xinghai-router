@@ -21,7 +21,7 @@ withDefaults(defineProps<{
       class="ui-card-header flex flex-wrap items-start justify-between gap-x-6 gap-y-3 rounded-t-[inherit] border-b border-line bg-sunken/30 px-4 py-4 sm:px-6 sm:py-5"
     >
       <div v-if="title || $slots.title || description || $slots.description" class="min-w-0 flex-1 basis-48">
-        <h2 v-if="title || $slots.title" class="text-[15px] leading-6 font-semibold tracking-tight text-ink">
+        <h2 v-if="title || $slots.title" class="text-base leading-6 font-semibold tracking-tight text-ink">
           <slot name="title">{{ title }}</slot>
         </h2>
         <p v-if="description || $slots.description" :class="cn('text-[13px] leading-6 text-muted', (title || $slots.title) && 'mt-1')">

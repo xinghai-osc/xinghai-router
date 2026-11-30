@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -280,6 +281,16 @@ func openAIToAnthropic(body []byte) ([]byte, error) {
 	return json.Marshal(map[string]any{"id": response.ID, "type": "message", "role": "assistant", "model": response.Model, "content": content, "stop_reason": stop, "stop_sequence": nil, "usage": usage})
 }
 
+type anthropicBlockDelta struct {
+	Type  string `json:"type"`
+	Index int    `json:"index"`
+	Delta struct {
+		Type        string `json:"type"`
+		Text        string `json:"text,omitempty"`
+		PartialJSON string `json:"partial_json,omitempty"`
+	} `json:"delta"`
+}
+
 func streamOpenAIToAnthropic(w http.ResponseWriter, resp *http.Response) (streamStats, error) {
 	var st streamStats
 	flusher, ok := w.(http.Flusher)
@@ -289,10 +300,34 @@ func streamOpenAIToAnthropic(w http.ResponseWriter, resp *http.Response) (stream
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
+	var frame bytes.Buffer
+	encoder := json.NewEncoder(&frame)
+	var writeErr error
+	flushFrame := func() {
+		if _, writeErr = frame.WriteTo(w); writeErr == nil {
+			flusher.Flush()
+		}
+	}
 	writeEvent := func(name string, value any) {
-		data, _ := json.Marshal(value)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data)
-		flusher.Flush()
+		if writeErr != nil {
+			return
+		}
+		frame.WriteString("event: ")
+		frame.WriteString(name)
+		frame.WriteString("\ndata: ")
+		if writeErr = encoder.Encode(value); writeErr != nil {
+			return
+		}
+		frame.WriteByte('\n')
+		flushFrame()
+	}
+	blockDelta := anthropicBlockDelta{Type: "content_block_delta"}
+	writeDelta := func(index int, kind, text, partialJSON string) {
+		blockDelta.Index = index
+		blockDelta.Delta.Type = kind
+		blockDelta.Delta.Text = text
+		blockDelta.Delta.PartialJSON = partialJSON
+		writeEvent(blockDelta.Type, &blockDelta)
 	}
 	started := false
 	nextBlock := 0
@@ -305,42 +340,44 @@ func streamOpenAIToAnthropic(w http.ResponseWriter, resp *http.Response) (stream
 	var inputTokens int
 	decided, passthrough := false, false
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 64*1024), 2<<20)
-	for scanner.Scan() {
-		line := scanner.Text()
+	scanner.Buffer(make([]byte, 4096), maxSSEEventSize)
+	for writeErr == nil && scanner.Scan() {
+		line := scanner.Bytes()
+		payload, isData := bytes.CutPrefix(line, []byte("data:"))
+		data := bytes.TrimSpace(payload)
 		if passthrough {
-			fmt.Fprintln(w, line)
-			flusher.Flush()
-			if strings.HasPrefix(line, "data:") {
-				if data := strings.TrimSpace(strings.TrimPrefix(line, "data:")); data != "" && data != "[DONE]" {
-					parseSSEUsage([]byte(data), &st)
-				}
+			if isData {
+				parseSSEUsage(data, &st)
 			}
+			frame.Write(line)
+			frame.WriteByte('\n')
+			flushFrame()
 			continue
 		}
-		if !strings.HasPrefix(line, "data:") {
+		if !isData {
 			continue
 		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "[DONE]" {
+		if bytes.Equal(data, []byte("[DONE]")) {
 			break
 		}
 		if !decided {
 			var probe map[string]any
-			if json.Unmarshal([]byte(data), &probe) == nil {
+			if json.Unmarshal(data, &probe) == nil {
 				decided = true
 				if kind, _ := probe["type"].(string); kind != "" {
 					// The upstream is streaming Anthropic events although the
 					// channel is marked as OpenAI; forward the stream verbatim.
 					passthrough = true
-					fmt.Fprintf(w, "data: %s\n\n", data)
-					flusher.Flush()
-					parseSSEUsage([]byte(data), &st)
+					frame.WriteString("data: ")
+					frame.Write(data)
+					frame.WriteString("\n\n")
+					parseSSEUsage(data, &st)
+					flushFrame()
 					continue
 				}
 			}
 		}
-		parseSSEUsage([]byte(data), &st)
+		parseSSEUsage(data, &st)
 		var chunk struct {
 			ID, Model string
 			Choices   []struct {
@@ -359,7 +396,7 @@ func streamOpenAIToAnthropic(w http.ResponseWriter, resp *http.Response) (stream
 				Output int `json:"completion_tokens"`
 			} `json:"usage"`
 		}
-		if json.Unmarshal([]byte(data), &chunk) != nil {
+		if json.Unmarshal(data, &chunk) != nil {
 			continue
 		}
 		if chunk.Usage.Input > 0 {
@@ -382,7 +419,7 @@ func streamOpenAIToAnthropic(w http.ResponseWriter, resp *http.Response) (stream
 				nextBlock++
 				writeEvent("content_block_start", map[string]any{"type": "content_block_start", "index": textBlock, "content_block": map[string]any{"type": "text", "text": ""}})
 			}
-			writeEvent("content_block_delta", map[string]any{"type": "content_block_delta", "index": textBlock, "delta": map[string]any{"type": "text_delta", "text": choice.Delta.Content}})
+			writeDelta(textBlock, "text_delta", choice.Delta.Content, "")
 		}
 		for _, call := range choice.Delta.ToolCalls {
 			block, exists := toolBlocks[call.Index]
@@ -398,7 +435,7 @@ func streamOpenAIToAnthropic(w http.ResponseWriter, resp *http.Response) (stream
 				writeEvent("content_block_start", map[string]any{"type": "content_block_start", "index": block, "content_block": map[string]any{"type": "tool_use", "id": call.ID, "name": call.Function.Name, "input": map[string]any{}}})
 			}
 			if call.Function.Arguments != "" {
-				writeEvent("content_block_delta", map[string]any{"type": "content_block_delta", "index": block, "delta": map[string]any{"type": "input_json_delta", "partial_json": call.Function.Arguments}})
+				writeDelta(block, "input_json_delta", "", call.Function.Arguments)
 			}
 		}
 		if choice.Finish != "" {
@@ -407,7 +444,7 @@ func streamOpenAIToAnthropic(w http.ResponseWriter, resp *http.Response) (stream
 			}
 		}
 	}
-	if !passthrough {
+	if !passthrough && writeErr == nil {
 		if textBlock >= 0 && !textStopped {
 			writeEvent("content_block_stop", map[string]any{"type": "content_block_stop", "index": textBlock})
 		}
@@ -416,6 +453,9 @@ func streamOpenAIToAnthropic(w http.ResponseWriter, resp *http.Response) (stream
 		}
 		writeEvent("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stopReason, "stop_sequence": nil}, "usage": map[string]int{"output_tokens": outputTokens}})
 		writeEvent("message_stop", map[string]string{"type": "message_stop"})
+	}
+	if writeErr != nil {
+		return st, writeErr
 	}
 	return st, scanner.Err()
 }

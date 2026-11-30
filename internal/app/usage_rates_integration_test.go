@@ -178,6 +178,44 @@ func TestUsageRatesIntegrationAdminFiltersAndPagination(t *testing.T) {
 	assertUsageRatesNumbers(t, fetchUsageRates(t, f.s.usageStats, query, accountContext{}), map[string]float64{"total_requests": 0, "rpm": 0, "tpm": 0})
 }
 
+func TestUsageLogPagesWithTiedTimestamps(t *testing.T) {
+	f := newUsageRatesFixture(t)
+	for _, id := range []string{"tied-b", "tied-a", "tied-c"} {
+		row := f.record(id)
+		row.settled = id != "tied-b"
+		f.insert(t, row)
+	}
+	for _, tc := range []struct {
+		page string
+		ids  []string
+	}{{"1", []string{"tied-c", "tied-b"}}, {"2", []string{"tied-a"}}, {"3", nil}} {
+		query := url.Values{"request_id": {"tied-"}, "page": {tc.page}, "page_size": {"2"}}
+		body := fetchUsageRates(t, f.s.listUsageLogs, query, accountContext{})
+		assertUsageRatesNumbers(t, body, map[string]float64{"total": 3, "page_size": 2})
+		data := body["data"].([]any)
+		if len(data) != len(tc.ids) {
+			t.Fatalf("page %s returned %d rows, want %d", tc.page, len(data), len(tc.ids))
+		}
+		query.Set("include_total", "0")
+		compact := fetchUsageRates(t, f.s.listUsageLogs, query, accountContext{})
+		if _, counted := compact["total"]; counted || compact["has_more"] != (tc.page == "1") || len(compact["data"].([]any)) != len(data) {
+			t.Fatalf("invalid compact page %s: %+v", tc.page, compact)
+		}
+		for i, id := range tc.ids {
+			if got := compact["data"].([]any)[i].(map[string]any)["request_id"]; got != id {
+				t.Errorf("compact page %s row %d = %v, want %s", tc.page, i, got, id)
+			}
+			if got := data[i].(map[string]any)["request_id"]; got != id {
+				t.Errorf("page %s row %d = %v, want %s", tc.page, i, got, id)
+			}
+		}
+	}
+	exact := fetchUsageRates(t, f.s.listUsageLogs, url.Values{"request_id": {"tied-"}, "page_size": {"3"}, "include_total": {"0"}}, accountContext{})
+	if exact["has_more"] != false || len(exact["data"].([]any)) != 3 {
+		t.Fatalf("exactly full final page: %+v", exact)
+	}
+}
+
 func TestUsageRatesIntegrationAccountFiltersAndIsolation(t *testing.T) {
 	f := newUsageRatesFixture(t)
 	for i := 0; i < 120; i++ {

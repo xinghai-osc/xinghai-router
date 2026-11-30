@@ -18,7 +18,7 @@ const heading = computed(() => {
 
 <template>
   <header class="console-header sticky top-0 z-30 border-b border-line/60 bg-paper/80 backdrop-blur-xl">
-    <div class="mx-auto flex min-h-22 w-full max-w-[var(--layout-console-width)] items-center gap-3 px-4 py-3 sm:gap-5 sm:px-6 lg:px-8 xl:px-12">
+    <div class="mx-auto flex min-h-16 w-full max-w-[var(--layout-console-width)] items-center gap-3 px-4 py-3 sm:gap-5 sm:px-6 lg:px-8 xl:px-10">
       <button
         type="button"
         class="glass-control inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-line/50 text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay lg:hidden"

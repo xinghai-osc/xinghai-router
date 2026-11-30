@@ -127,7 +127,7 @@ test('a protected mutation cannot replay in another workspace after reauthentica
   let calls = 0
   const client = fixture(async () => {
     calls += 1
-    return new Response(JSON.stringify({ error: { code: 'reauthentication_required' } }), { status: 403 })
+    return Response.json({ error: { code: 'reauthentication_required' } }, { status: 403 })
   })
   client.setReauthenticationHandler(() => { started.resolve(); return auth.promise })
   client.setWorkspaceRequestScope('space-a')

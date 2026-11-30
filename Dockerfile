@@ -62,10 +62,13 @@ RUN npm install -g pnpm@12.14.0 \
 RUN pnpm config set registry https://registry.npmmirror.com
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 COPY web/patches ./patches
+COPY web-legacy/package.json web-legacy/pnpm-lock.yaml web-legacy/pnpm-workspace.yaml /src/web-legacy/
+COPY web-legacy/patches /src/web-legacy/patches
 # pnpm store缓存
 RUN --mount=type=cache,id=xinghai-pnpm-store,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store \
-    && pnpm install --frozen-lockfile
+    && pnpm install --frozen-lockfile \
+    && (cd /src/web-legacy && pnpm install --frozen-lockfile)
 
 ##################################################
 #                Web Build
@@ -77,6 +80,7 @@ ARG NUXT_PUBLIC_SITE_URL
 ENV NUXT_PUBLIC_SITE_URL=${NUXT_PUBLIC_SITE_URL}
 
 COPY web ./
+COPY web-legacy /src/web-legacy/
 
 RUN pnpm run build
 

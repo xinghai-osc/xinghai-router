@@ -19,6 +19,10 @@ web/tmp.*
 web/node_modules/
 web/dist/
 web/.nuxt/
+web-legacy/.nuxt/
+web-legacy/.output/
+web-legacy/dist/
+web-legacy/*.tsbuildinfo
 web/.output/
 web/*.tsbuildinfo
 web/dist

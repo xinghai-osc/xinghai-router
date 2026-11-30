@@ -59,7 +59,6 @@ function fixture(permissions = [], name = 'console/admin-reward-risk') {
     window: { location: { origin: 'https://example.test', assign: target => calls.push({ method: 'oauth', args: [target] }) } },
   })
   const collector = evaluate(collectorSource, context)
-  Object.assign(context, evaluate(resourceSource, context), evaluate(rewardSource, context))
   context.require = path => {
     if (path === 'vue') return vue
     if (path === '~/src/api' || path === '../src/api') return { endpoints, ApiError }
@@ -70,6 +69,7 @@ function fixture(permissions = [], name = 'console/admin-reward-risk') {
     if (path.startsWith('~/composables/use')) return {}
     throw new Error(`Unexpected module ${path}`)
   }
+  Object.assign(context, evaluate(resourceSource, context), evaluate(rewardSource, context))
   const component = evaluate(pages[name].script, context).default
   const render = evaluate(pages[name].template, context).render
   const state = component.setup({}, { expose: () => {} })
@@ -279,8 +279,8 @@ test('settings PUT retries after recent authentication and cancellation preserve
       fetch: async (url, init) => {
         calls.push({ url, method: init.method, body: JSON.parse(init.body) })
         return calls.length === 1
-          ? new Response(JSON.stringify({ error: { code: 'reauthentication_required', message: 'Verify your session' } }), { status: 403 })
-          : new Response(JSON.stringify(config), { status: 200 })
+          ? Response.json({ error: { code: 'reauthentication_required', message: 'Verify your session' } }, { status: 403 })
+          : Response.json(config)
       },
     })
     const api = evaluate(apiSource, context)

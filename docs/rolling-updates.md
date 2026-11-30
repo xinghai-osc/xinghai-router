@@ -105,46 +105,57 @@ HAProxy 使用 Docker 内置 DNS `127.0.0.11:53`，有效与失败缓存为 1s�
 
 默认配置删除客户端提供的 `Forwarded`、`X-Forwarded-*` 中相关身份/协议头和 `X-Real-IP`，以实际连接源地址重写 IP，以当前明文监听重写 `X-Forwarded-Proto: http`，避免任意客户端伪造身份。若 HAProxy 前还有 Nuxt、CDN 或 TLS 代理，默认记录的是这一跳代理 IP，也不会保留外部 HTTPS 元数据。需要真实客户端 IP/协议时，须按真实拓扑增加严格的来源 IP ACL，仅从明确受信的入口接收已清洗的转发信息，或在 HAProxy 终止 TLS 并根据实际 TLS 连接设置协议；不能直接透传公网请求的任意转发头。上线前验证真实 IP、限流、OAuth/重定向和 Secure Cookie 行为。
 
-前端不包含在本模板中。现有 Nuxt 的 `API_INTERNAL_URL` 应指向稳定 HAProxy 地址，例如同一 Docker 网络内的 `http://haproxy:8080`，或可达的宿主内网入口；不要指向 `router-a` / `router-b`。远端前端不能访问此模板默认的宿主回环监听，须配置受限内网入口。前端及其外层代理的滚动发布另行安排。
+前端不包含在本模板中。现有 Nuxt 的 `API_INTERNAL_URL` 应指向稳定 HAProxy 地址，例如同一 Docker 网络内的 `http://haproxy:8080`，或可达的宿主内网入口。远端前端需要受限内网入口。
 
-## 顺序更新：一台就绪后再停止下一台
+### 独立部署的 Nuxt 前端
 
-首次部署和每次更新前，都要验证两台当前副本在 HAProxy 中为 `UP`，真实 API 请求可用，并留存当前镜像标签/摘要、环境和发布记录。在测试环境用持续 SSE 与 WebSocket 请求排演：正常生成完成、用量/账本只结算一次、预留释放、新请求继续成功、WebSocket 收到 1012 后可重连。
+管理员在「站点设置 → 前端版本」保存 V1 或 V2 后，新的页面请求会在同一域名上加载所选版本。首次启用双版本前端时，先发布包含 `152_frontend_version.sql` 迁移的 Go 服务，再部署由 `pnpm -C web run build` 生成的完整 `.output`。Nginx 和 CDN 应把 HTML 请求交给该服务，可按 `/_nuxt/v1/`、`/_nuxt/v2/` 缓存带哈希的资源。
 
-发布前独立准备新镜像，不要让构建或下载占用单副本运行窗口。在上节 Bash 会话中，将以下标签替换为真实的不可变发布标识；环境变量覆盖本地环境文件中的镜像值：
+若 Web 机使用 systemd + Nginx，可保留域名、TLS 和现有监听端口，分两步更新前端。
 
-```bash
-export PREVIOUS_ROUTER_IMAGE=registry.example.com/xinghai-router:release-old
-export ROUTER_IMAGE=registry.example.com/xinghai-router:release-new
+1. 保持旧 Nitro 服务运行，把新 `.output` 解压到独立版本目录。用第二个服务在另一个回环端口启动，工作目录和启动命令都指向该版本目录。复用现有运行配置与稳定的 `API_INTERNAL_URL`。在新端口直接访问 `/`、首页引用的一个 `/_nuxt/` 资源和 `/api/readyz`，确认三者均成功。
+2. 备份该站点的 upstream 配置，把它指向新端口。用实际运行的 Nginx 二进制和配置执行 `-t`，通过后 reload。从公网域名再次检查首页、资源和 API。观察旧 worker 退出、旧端口在途请求完成后再停旧服务。回退时先验证旧端口可用，再还原 upstream、校验并 reload。若有独立 TLS 边缘层且 Web 源站地址固定，切换只发生在 Web 机。
 
-dc config --quiet
-dc pull router-a
-wait_backend router-a
-wait_backend router-b
+已打开的浏览器标签页可能在切换后才加载旧页面的 JS 分块。可把两版带内容哈希的静态文件保存在同一静态目录，让 Nginx 在旧页面的有效期内继续提供旧哈希；HTML 及构建元数据随当前版本提供。用更新前打开的页面跳转一次，验证懒加载资源与会话。
 
-dc up -d --no-deps --no-build --pull never --wait --wait-timeout 180 router-a
-wait_backend router-a
-```
+## 顺序更新
 
-本地构建时以 `dc build router-a` 替换 `dc pull router-a`。`up` 会先向旧 A 发送 `SIGTERM`，等其排空退出后才创建新 A；期间 B 接收新流量。`--wait-timeout 180` 用于新服务就绪等待，不应被当成缩短旧请求排空的方式；外层发布任务本身必须允许足够时长。
-
-**任何命令失败或新 A 启动/迁移/就绪失败，都应立即停止发布，保留 B。** 不要继续执行 B 的命令。检查 `dc logs --tail=200 router-a`，确认 HAProxy 后端 A 为 `UP`，并通过 `dc exec -T router-a wget -q -O - http://127.0.0.1:8080/readyz` 验证 A 自身；对新 A 进行有代表性的认证请求、SSE/计费验证并观察错误率、延迟和租约日志。只有验收通过才执行：
+在运行原 Compose 项目的同一台 Linux 部署机执行。需要 Bash、`flock` 和支持 `up --wait` 的 Docker Compose 插件。此次只更换镜像，使用原项目名、环境文件和相同的 shell 环境覆盖值。发布前核对数据库、Redis 逻辑库及加密密钥，`/readyz` 能验证依赖可达，却无法识别连到了一套同样健康的其他数据库。提前确认任一副本能独立接流，新旧应用均兼容即将生效的数据库变更。开一个持续 SSE 请求并记录请求 ID，以便切换后核对完整结束事件和一次结算。
 
 ```bash
-wait_backend router-a
-dc up -d --no-deps --no-build --pull never --wait --wait-timeout 180 router-b
-wait_backend router-b
-wait_backend router-a
-dc ps
+deploy/rolling-update.sh registry.example.com/xinghai-router:release-2026-11-30
 ```
 
-再次完成业务验收，再把已验证的 `ROUTER_IMAGE` 写回本地发布配置并记录镜像摘要。逐台命令使用 `--no-deps`，因此不会顺带替换 HAProxy 或另一台应用。更新时不要运行不带服务名的 `up --build`、`restart`、`down`，也不要同时停止两台；Compose 本身不会自动提供滚动发布或蓝绿切换。
+[发布脚本](../deploy/rolling-update.sh)默认使用 `.env.rolling` 和 `xinghai-rolling`。镜像优先使用仓库摘要，使用标签时为每个版本指定唯一标签。正常流程如下。
+
+1. 锁定项目，从两个副本均健康的状态开始。脚本在替换前准备镜像，核对本机镜像 ID，并记录正在运行的旧版本。本地已构建的镜像使用 `--local`。
+2. 先替换 `router-a`。`router-b` 承接新请求，旧 A 收到 `SIGTERM` 后按现有协议排空。等待新 A 自身就绪，且 HAProxy 将两台都标记为 `UP`。
+3. HAProxy 将新 A 标记为 `UP` 时，它就开始接收生产流量。此时用目标副本验收实际业务请求，核对错误率、延迟、流式尾帧和计费。交互运行时按提示确认，经 A 验收后再更新 B，并对 B 执行相同验收。
+4. 发布成功后将镜像引用写回受限的环境文件，并保留旧镜像及发布记录。下一次常规维护将沿用已验证的版本。
+
+无人值守发布支持 `--accept-hook`。脚本在部署机上调用可执行文件，传入服务名和本次验收的容器 ID。退出码 0 表示通过。以下是最小示例，执行一个读取 PostgreSQL 的公开业务请求，可按业务补充认证、流式和账本校验。
+
+```sh
+#!/bin/sh
+exec docker exec "$2" wget -q -T 5 -O /dev/null http://127.0.0.1:8080/model-catalog
+```
+
+```bash
+deploy/rolling-update.sh --local --env-file .env.rolling --project-name xinghai-rolling \
+  --accept-hook /opt/xinghai/bin/accept-release registry.example.com/xinghai-router:release-2026-11-30
+```
+
+中断后先用 `dc ps`、`wait_backend` 和真实请求检查现场。两台均已就绪时，使用相同版本重跑会重新验收已更新的副本，随后继续发布。若已有副本故障，先按下节恢复该副本。
 
 ## 失败与回滚
 
-新 A 失败时让 B 继续服务，先查明迁移、依赖、配置或镜像问题。若预先验证旧镜像兼容已经应用的 schema，可仅恢复失败副本：
+每次发布默认在第一个失败的副本处停止。需要自动恢复时，在启动脚本时加上 `--rollback-on-failure`。此选项适用于已验证旧镜像兼容新 schema 的发布。脚本检查另一台的健康状态，尝试恢复本轮替换失败的副本，并以失败状态结束本次发布，供运维排查。
+
+手动恢复时，先确认同伴能独立接流。脚本在替换前为每台保留一个本地回退标签，并在 `previous image` 后打印完整引用。将示例中的 `PREVIOUS_ROUTER_IMAGE` 换成故障副本对应的实际标签。例如恢复 A：
 
 ```bash
+PREVIOUS_ROUTER_IMAGE=registry.example.com/xinghai-router:release-old
+wait_backend router-b
 ROUTER_IMAGE="$PREVIOUS_ROUTER_IMAGE" dc up -d --no-deps --no-build --pull never --wait --wait-timeout 180 router-a
 wait_backend router-a
 ```

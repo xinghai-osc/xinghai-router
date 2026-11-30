@@ -1,4 +1,10 @@
 export default {
+  frontendVersion: '前端版本',
+  runningFrontendVersion: '目前頁面使用 {version}',
+  defaultFrontendVersion: '預設前端版本',
+  frontendVersionHint: '儲存後套用至整個網站。已開啟的頁面將於重新整理後切換。',
+  frontendV2: 'V2 · 新版前端',
+  frontendV1: 'V1 · 經典前端',
   rewardRiskRange: '範圍：{min}–{max}',
   rewardRiskSettings: '風控設定',
   rewardRiskLead: '結合帳戶、瀏覽器與網路資訊識別獎勵濫用，設定變更適用於後續判定。',

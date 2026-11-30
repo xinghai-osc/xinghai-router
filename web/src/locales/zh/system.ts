@@ -1,4 +1,10 @@
 export default {
+  frontendVersion: '前端版本',
+  runningFrontendVersion: '当前页面使用 {version}',
+  defaultFrontendVersion: '默认前端版本',
+  frontendVersionHint: '保存后应用到整个站点。已打开的页面将在刷新后切换。',
+  frontendV2: 'V2 · 新版前端',
+  frontendV1: 'V1 · 经典前端',
   rewardRiskRange: '范围：{min}–{max}',
   rewardRiskSettings: '风控设置',
   rewardRiskLead: '结合账号、浏览器与网络信息识别奖励滥用，设置变更适用于后续判定。',

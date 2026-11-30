@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import vm from 'node:vm'
+import * as proxyHeaders from '../server/utils/proxy-headers.ts'
 import ts from 'typescript'
 import { computed, readonly, ref, watch } from 'vue'
 
@@ -22,7 +23,7 @@ async function fixture(client = true) {
   const deleted = []
   const state = new Map()
   const context = vm.createContext({
-    exports: {}, Headers, Response, AbortController, computed, readonly, ref, watch,
+    exports: {}, Headers, Response, AbortController, DOMException, computed, readonly, ref, watch,
     useState: (key, initial) => {
       if (!state.has(key)) state.set(key, ref(initial()))
       return state.get(key)
@@ -38,6 +39,7 @@ async function fixture(client = true) {
   })
   vm.runInContext(await compile('src/api.ts', client), context)
   const api = context.exports
+  if (client) api.setWorkspaceRequestScope('test-workspace')
   context.exports = {}
   vm.runInContext(await compile('composables/useReauthentication.ts', client), context)
   const challenge = context.exports.useReauthentication()
@@ -194,6 +196,7 @@ async function accountFixture(client = true) {
   f.context.useI18n = () => ({ t: key => key })
   f.context.useToast = () => ({ toast: { error: () => {} } })
   f.context.useReauthentication = () => f.challenge
+  f.context.useWorkspace = () => ({ resetWorkspace: () => f.api.setWorkspaceRequestScope(null), loadWorkspaces: async () => f.api.setWorkspaceRequestScope('test-workspace') })
   f.context.navigateTo = async () => {}
   f.context.exports = {}
   vm.runInContext(await compile('composables/useAccount.ts', client), f.context)
@@ -286,7 +289,7 @@ test('Nuxt proxy preserves original Host, Cookie, CSRF headers and all Set-Cooki
   })
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
   const address = upstream.address()
-  const context = vm.createContext({ ...h3, exports: {}, require, Request, Response, Headers, URL, Buffer, AbortController, process: { env: { API_INTERNAL_URL: `http://127.0.0.1:${address.port}` } } })
+  const context = vm.createContext({ ...h3, exports: {}, require: id => id === '../utils/proxy-headers' ? proxyHeaders : require(id), Request, Response, Headers, URL, Buffer, AbortController, process: { env: { API_INTERNAL_URL: `http://127.0.0.1:${address.port}` } } })
   vm.runInContext(await compile('server/api/[...path].ts'), context)
   const proxy = createServer(h3.toNodeListener(h3.createApp().use(context.exports.default)))
   await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))

@@ -5,9 +5,10 @@ package app
 // depends on the caller's identity even when the key is bound to a group; the
 // user part of the key is therefore never normalized away.
 type channelRouteKey struct {
-	userID  string
-	groupID string
-	model   string
+	userID           string
+	groupID          string
+	model            string
+	dataUsageEnabled bool
 }
 
 // subscriptionRouteKey identifies a user's subscription coverage answer for one

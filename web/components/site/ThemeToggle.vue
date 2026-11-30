@@ -12,7 +12,8 @@ const { t } = useI18n()
         <button
           type="button"
           class="glass-control inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-line/50 text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink data-[state=open]:bg-sunken data-[state=open]:text-ink"
-          :aria-label="t('common.theme')"
+          :aria-label="t('theme.choosePreset', { name: t(`theme.${preset}Label`) })"
+          :title="t('theme.choosePreset', { name: t(`theme.${preset}Label`) })"
         >
           <Palette class="size-[18px]" />
         </button>
@@ -22,6 +23,7 @@ const { t } = useI18n()
       <UiDropdownItem
         v-for="item in presets"
         :key="item.value"
+        :aria-current="preset === item.value ? 'true' : undefined"
         @select="setPreset(item.value)"
       >
         <span class="flex shrink-0 items-center -space-x-1">
@@ -46,13 +48,8 @@ const { t } = useI18n()
       :aria-label="mode === 'dark' ? t('common.lightMode') : t('common.darkMode')"
       @click="toggleMode"
     >
-      <ClientOnly>
-        <Moon v-if="mode === 'dark'" class="size-[18px]" />
-        <Sun v-else class="size-[18px]" />
-        <template #fallback>
-          <Sun class="size-[18px]" />
-        </template>
-      </ClientOnly>
+      <Sun class="hidden size-[18px] dark:block" aria-hidden="true" />
+      <Moon class="size-[18px] dark:hidden" aria-hidden="true" />
     </button>
   </div>
 </template>

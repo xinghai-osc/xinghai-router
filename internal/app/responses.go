@@ -606,10 +606,36 @@ func chatCompletionsToResponses(body []byte, responseID string, echo responsesEc
 	return json.Marshal(responseObject(responseID, in.Model, status, output, usage, echo))
 }
 
+type responsesSnapshot struct {
+	ID                 string         `json:"id"`
+	Object             string         `json:"object"`
+	CreatedAt          int64          `json:"created_at"`
+	Status             string         `json:"status"`
+	Error              any            `json:"error"`
+	IncompleteDetails  any            `json:"incomplete_details"`
+	Instructions       any            `json:"instructions"`
+	MaxOutputTokens    any            `json:"max_output_tokens"`
+	Model              string         `json:"model"`
+	Output             []any          `json:"output"`
+	ParallelToolCalls  bool           `json:"parallel_tool_calls"`
+	PreviousResponseID any            `json:"previous_response_id"`
+	Reasoning          map[string]any `json:"reasoning"`
+	Store              bool           `json:"store"`
+	Temperature        any            `json:"temperature"`
+	Text               any            `json:"text"`
+	ToolChoice         any            `json:"tool_choice"`
+	Tools              []any          `json:"tools"`
+	TopP               any            `json:"top_p"`
+	Truncation         string         `json:"truncation"`
+	Usage              map[string]any `json:"usage"`
+	User               any            `json:"user"`
+	Metadata           map[string]any `json:"metadata"`
+}
+
 // responseObject builds the top-level Responses object shared by every
 // conversion path. Fields the client set in the request are echoed back;
 // otherwise the documented Responses defaults apply.
-func responseObject(id, model, status string, output []any, usage map[string]any, echo responsesEcho) map[string]any {
+func responseObject(id, model, status string, output []any, usage map[string]any, echo responsesEcho) *responsesSnapshot {
 	reasoning := echo.reasoning
 	if reasoning == nil {
 		reasoning = map[string]any{"effort": nil, "summary": nil}
@@ -642,33 +668,31 @@ func responseObject(id, model, status string, output []any, usage map[string]any
 	if truncation == "" {
 		truncation = "disabled"
 	}
-	obj := map[string]any{
-		"id":                   id,
-		"object":               "response",
-		"created_at":           time.Now().Unix(),
-		"status":               status,
-		"error":                nil,
-		"incomplete_details":   nil,
-		"instructions":         echo.instructions,
-		"max_output_tokens":    echo.maxOutputTokens,
-		"model":                model,
-		"output":               output,
-		"parallel_tool_calls":  echo.parallelToolCalls,
-		"previous_response_id": echo.previousResponseID,
-		"reasoning":            reasoning,
-		"store":                echo.store,
-		"temperature":          temperature,
-		"text":                 text,
-		"tool_choice":          toolChoice,
-		"tools":                tools,
-		"top_p":                topP,
-		"truncation":           truncation,
-		"usage":                usage,
-		"user":                 echo.user,
-		"metadata":             metadata,
+	obj := &responsesSnapshot{
+		ID:                 id,
+		Object:             "response",
+		CreatedAt:          time.Now().Unix(),
+		Status:             status,
+		Instructions:       echo.instructions,
+		MaxOutputTokens:    echo.maxOutputTokens,
+		Model:              model,
+		Output:             output,
+		ParallelToolCalls:  echo.parallelToolCalls,
+		PreviousResponseID: echo.previousResponseID,
+		Reasoning:          reasoning,
+		Store:              echo.store,
+		Temperature:        temperature,
+		Text:               text,
+		ToolChoice:         toolChoice,
+		Tools:              tools,
+		TopP:               topP,
+		Truncation:         truncation,
+		Usage:              usage,
+		User:               echo.user,
+		Metadata:           metadata,
 	}
 	if status == "incomplete" {
-		obj["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+		obj.IncompleteDetails = map[string]any{"reason": "max_output_tokens"}
 	}
 	return obj
 }
@@ -685,6 +709,7 @@ type responsesStream struct {
 	textOutput    int
 	textBlock     int
 	textOpen      bool
+	textDelta     responsesTextDelta
 	msgText       strings.Builder
 	reasoning     strings.Builder
 	keepReasoning bool
@@ -716,7 +741,7 @@ func (s *responsesStream) nextOutputIndex() int {
 // object builds the response snapshot carried by an event. usage stays null
 // until the response reaches its terminal state, matching the documented
 // streaming shape.
-func (s *responsesStream) object(status string, includeUsage bool) map[string]any {
+func (s *responsesStream) object(status string, includeUsage bool) *responsesSnapshot {
 	var usage map[string]any
 	if includeUsage {
 		usage = map[string]any{
@@ -861,29 +886,28 @@ type responsesTextDelta struct {
 func (s *responsesStream) emitTextDelta(text string, emit func(string, any)) {
 	const kind = "response.output_text.delta"
 	s.msgText.WriteString(text)
-	emit(kind, responsesTextDelta{Delta: text, ItemID: s.msgItemID, OutputIndex: s.textOutput, Type: kind})
+	s.textDelta = responsesTextDelta{Delta: text, ItemID: s.msgItemID, OutputIndex: s.textOutput, Type: kind}
+	emit(kind, &s.textDelta)
+}
+
+type responsesChatChunk struct {
+	ID, Model string
+	Choices   []struct {
+		Delta struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+			ToolCalls        []struct {
+				Index    int                              `json:"index"`
+				ID       string                           `json:"id"`
+				Function struct{ Name, Arguments string } `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
 }
 
 // chatEvent consumes one OpenAI chat-completions SSE chunk.
-func (s *responsesStream) chatEvent(data []byte, st *streamStats, emit func(string, any)) {
-	var chunk struct {
-		ID, Model string
-		Choices   []struct {
-			Delta struct {
-				Content          string `json:"content"`
-				ReasoningContent string `json:"reasoning_content"`
-				ToolCalls        []struct {
-					Index    int                              `json:"index"`
-					ID       string                           `json:"id"`
-					Function struct{ Name, Arguments string } `json:"function"`
-				} `json:"tool_calls"`
-			} `json:"delta"`
-			FinishReason string `json:"finish_reason"`
-		} `json:"choices"`
-	}
-	if json.Unmarshal(data, &chunk) != nil {
-		return
-	}
+func (s *responsesStream) chatEvent(chunk *responsesChatChunk, st *streamStats, emit func(string, any)) {
 	if !s.started {
 		s.model = chunk.Model
 		s.start(st, emit)
@@ -929,40 +953,47 @@ func (s *responsesStream) chatEvent(data []byte, st *streamStats, emit func(stri
 	}
 }
 
-// anthropicEvent consumes one Anthropic SSE event.
-func (s *responsesStream) anthropicEvent(event map[string]any, st *streamStats, emit func(string, any)) {
-	index := func() int {
-		value, _ := event["index"].(float64)
-		return int(value)
-	}
-	switch event["type"] {
+type responsesAnthropicEvent struct {
+	Type         string                          `json:"type"`
+	Index        int                             `json:"index"`
+	Message      json.RawMessage                 `json:"message"`
+	ContentBlock struct{ Type, ID, Name string } `json:"content_block"`
+	Delta        struct {
+		Type, Text  string
+		PartialJSON string `json:"partial_json"`
+		StopReason  string `json:"stop_reason"`
+	} `json:"delta"`
+}
+
+func (s *responsesStream) anthropicEvent(event *responsesAnthropicEvent, st *streamStats, emit func(string, any)) {
+	switch event.Type {
 	case "message_start":
-		message, _ := event["message"].(map[string]any)
-		s.model, _ = message["model"].(string)
+		var message struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(event.Message, &message)
+		s.model = message.Model
 		s.start(st, emit)
 	case "content_block_start":
-		contentBlock, _ := event["content_block"].(map[string]any)
-		switch contentBlock["type"] {
+		block := event.ContentBlock
+		switch block.Type {
 		case "text":
-			s.textBlock = index()
+			s.textBlock = event.Index
 			s.startTextItem(emit)
 		case "tool_use":
-			id, _ := contentBlock["id"].(string)
-			name, _ := contentBlock["name"].(string)
-			tool := &responsesTool{itemID: "fc_" + randomIDString(), callID: id, name: name}
-			s.tools[index()] = tool
-			s.toolOrder = append(s.toolOrder, index())
+			tool := &responsesTool{itemID: "fc_" + randomIDString(), callID: block.ID, name: block.Name}
+			s.tools[event.Index] = tool
+			s.toolOrder = append(s.toolOrder, event.Index)
 			s.startToolItem(tool, emit)
 		}
 	case "content_block_delta":
-		delta, _ := event["delta"].(map[string]any)
-		switch delta["type"] {
+		delta := event.Delta
+		switch delta.Type {
 		case "text_delta":
-			text, _ := delta["text"].(string)
-			s.emitTextDelta(text, emit)
+			s.emitTextDelta(delta.Text, emit)
 		case "input_json_delta":
-			if tool := s.tools[index()]; tool != nil {
-				partial, _ := delta["partial_json"].(string)
+			if tool := s.tools[event.Index]; tool != nil {
+				partial := delta.PartialJSON
 				tool.arguments.WriteString(partial)
 				emit("response.function_call_arguments.delta", map[string]any{
 					"type":         "response.function_call_arguments.delta",
@@ -973,20 +1004,17 @@ func (s *responsesStream) anthropicEvent(event map[string]any, st *streamStats, 
 			}
 		}
 	case "content_block_stop":
-		if blockIndex := index(); blockIndex == s.textBlock {
+		if blockIndex := event.Index; blockIndex == s.textBlock {
 			s.closeTextItem(emit)
 		} else if tool := s.tools[blockIndex]; tool != nil {
 			s.closeToolItem(tool, emit)
 		}
 	case "message_delta":
-		delta, _ := event["delta"].(map[string]any)
-		if reason, _ := delta["stop_reason"].(string); reason != "" {
-			switch reason {
-			case "max_tokens":
-				s.status = "incomplete"
-			case "refusal", "error":
-				s.status = "failed"
-			}
+		switch event.Delta.StopReason {
+		case "max_tokens":
+			s.status = "incomplete"
+		case "refusal", "error":
+			s.status = "failed"
 		}
 	}
 }
@@ -1063,16 +1091,46 @@ func streamChatCompletionsToResponses(w http.ResponseWriter, resp *http.Response
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
+	var frame bytes.Buffer
+	encoder := json.NewEncoder(&frame)
+	var emitErr error
+	needsFlush := false
 	emit := func(name string, value any) {
-		data, _ := json.Marshal(value)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data)
-		flusher.Flush()
+		if emitErr != nil {
+			return
+		}
+		frame.WriteString("event: ")
+		frame.WriteString(name)
+		frame.WriteString("\ndata: ")
+		if emitErr = encoder.Encode(value); emitErr != nil {
+			return
+		}
+		frame.WriteByte('\n')
+		if frame.Len() >= 4096 {
+			_, emitErr = frame.WriteTo(w)
+		}
+		needsFlush = true
+	}
+	flush := func() error {
+		if emitErr != nil {
+			return emitErr
+		}
+		if needsFlush {
+			if _, err := frame.WriteTo(w); err != nil {
+				return err
+			}
+			flusher.Flush()
+			needsFlush = false
+		}
+		return nil
 	}
 	keep := len(keepReasoning) > 0 && keepReasoning[0]
 	stream := &responsesStream{responseID: responseID, echo: echo, status: "completed", tools: map[int]*responsesTool{}, keepReasoning: keep}
+	var chat responsesChatChunk
+	var event responsesAnthropicEvent
 	decided, chatMode := false, true
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 64*1024), 2<<20)
+	scanner.Buffer(make([]byte, 4096), maxSSEEventSize)
 	for scanner.Scan() {
 		data, ok := bytes.CutPrefix(scanner.Bytes(), []byte("data:"))
 		if !ok {
@@ -1083,24 +1141,34 @@ func streamChatCompletionsToResponses(w http.ResponseWriter, resp *http.Response
 			continue
 		}
 		parseSSEUsage(data, &st)
-		var event map[string]any
-		if !decided || !chatMode {
-			if json.Unmarshal(data, &event) != nil {
+		if !decided {
+			var header struct {
+				Choices json.RawMessage `json:"choices"`
+				Type    string          `json:"type"`
+			}
+			if json.Unmarshal(data, &header) != nil {
 				continue
 			}
-		}
-		kind, _ := event["type"].(string)
-		if !decided {
-			_, choices := event["choices"]
-			chatMode = choices || kind == ""
+			chatMode = len(header.Choices) != 0 || header.Type == ""
 			decided = true
 		}
 		if chatMode {
-			stream.chatEvent(data, &st, emit)
-		} else if isCommandCodeStreamType(kind) {
-			stream.commandCodeEvent(data, &st, emit)
+			clear(chat.Choices)
+			chat = responsesChatChunk{Choices: chat.Choices[:0]}
+			if json.Unmarshal(data, &chat) != nil {
+				continue
+			}
+			stream.chatEvent(&chat, &st, emit)
 		} else {
-			stream.anthropicEvent(event, &st, emit)
+			event = responsesAnthropicEvent{}
+			if err := json.Unmarshal(data, &event); err != nil || isCommandCodeStreamType(event.Type) {
+				stream.commandCodeEvent(data, &st, emit)
+			} else {
+				stream.anthropicEvent(&event, &st, emit)
+			}
+		}
+		if err := flush(); err != nil {
+			return st, err
 		}
 		if stream.finished {
 			break
@@ -1109,6 +1177,9 @@ func streamChatCompletionsToResponses(w http.ResponseWriter, resp *http.Response
 	if !stream.finished && stream.started {
 		stream.closeAllItems(emit)
 		stream.finish(&st, emit)
+		if err := flush(); err != nil {
+			return st, err
+		}
 	}
 	return st, scanner.Err()
 }

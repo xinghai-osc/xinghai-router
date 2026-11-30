@@ -106,7 +106,7 @@ func TestIntegrationQueryPerformanceLoadChannels(t *testing.T) {
 					{legacy, 10, "query-legacy-upstream", "legacy-secret", "", nil},
 				} {
 					got := channels[i]
-					if got.id != want.id || got.priority != want.priority || got.upstreamModel != want.upstream || got.weight != 7 || !got.inKeyGroup || got.apiKey != want.secret || got.keyID != want.keyID || !reflect.DeepEqual(got.keys, want.keys) {
+					if got.id != want.id || got.priority != want.priority || got.upstreamModel != want.upstream || got.weight != 7 || got.apiKey != want.secret || got.keyID != want.keyID || !reflect.DeepEqual(got.keys, want.keys) {
 						t.Fatalf("channel %d has incorrect routing, priority, or credentials", i)
 					}
 				}
@@ -122,6 +122,92 @@ func TestIntegrationQueryPerformanceLoadChannels(t *testing.T) {
 				}
 			}
 		})
+	}
+	s := integrationService(t, db)
+	var groupID string
+	if err := db.QueryRow(ctx, `insert into groups(id,name) values(gen_random_uuid(),'routing') returning id`).Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `update channels set user_id=null where id in ($1,$2)`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `insert into channel_groups(channel_id,group_id) values($1,$2)`, first, groupID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `update channels set shared_data_only=true where id=$1`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		group   string
+		consent bool
+		want    []int64
+	}{
+		{groupID, true, []int64{first, legacy}},
+		{groupID, false, []int64{first}},
+		{"", false, []int64{}},
+		{"", true, []int64{legacy}},
+	} {
+		channels, err := s.channelsForModel(ctx, keyContext{userID: userID, groupID: tc.group, dataUsageEnabled: tc.consent}, "query-model")
+		if len(tc.want) == 0 {
+			if !errors.Is(err, errInvalid) || len(channels) != 0 {
+				t.Fatalf("expected no visible channels: channels=%d err=%v", len(channels), err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]int64, len(channels))
+		for i, ch := range channels {
+			ids[i] = ch.id
+		}
+		if !reflect.DeepEqual(ids, tc.want) {
+			t.Fatalf("group=%q consent=%t: channels=%v, want %v", tc.group, tc.consent, ids, tc.want)
+		}
+	}
+}
+
+func TestIntegrationQueryPerformancePricing(t *testing.T) {
+	db, dsn := integrationPool(t)
+	defer db.Close()
+	resetIntegrationDatabase(t, db)
+	ctx := context.Background()
+	if _, err := db.Exec(ctx, `
+		insert into pricing_rules(id,model,input_per_million,cached_input_per_million,output_per_million) values(gen_random_uuid(),'query-price',1,0.1,2);
+		insert into pricing_tiers(id,model,from_tokens,input_per_million,cached_input_per_million,output_per_million) values
+			(gen_random_uuid(),'query-price',9007199254740993,4,0.4,8), (gen_random_uuid(),'query-price',100,3,0.3,6);
+		insert into pricing_time_rules(id,model,start_minute,end_minute,weekdays,input_per_million,cached_input_per_million,output_per_million,created_at,enabled) values
+			(gen_random_uuid(),'query-price',0,1440,'1111111',6,0.6,12,'2026-01-02',true),
+			(gen_random_uuid(),'query-price',0,1440,'1111111',5,0.5,10,'2026-01-01',true),
+			(gen_random_uuid(),'query-price',0,1440,'1111111',7,0.7,14,'2026-01-03',false)`); err != nil {
+		t.Fatal(err)
+	}
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracer := &queryPerformanceTracer{}
+	config.ConnConfig.Tracer = tracer
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	s := integrationService(t, pool)
+	for _, model := range []string{"query-price", "unknown-price"} {
+		tracer.queries = 0
+		for pass := 0; pass < 2; pass++ {
+			rule := s.pricingFor(ctx, model)
+			if tracer.queries != 1 || rule.found != (model == "query-price") {
+				t.Fatalf("model=%s pass=%d queries=%d found=%t", model, pass, tracer.queries, rule.found)
+			}
+			if rule.found {
+				if !reflect.DeepEqual(rule.tiers, []pricingTier{{100, 3, 0.3, 6}, {9007199254740993, 4, 0.4, 8}}) ||
+					!reflect.DeepEqual(rule.timeRules, []pricingTimeRule{{0, 1440, "1111111", 5, 0.5, 10}, {0, 1440, "1111111", 6, 0.6, 12}}) {
+					t.Fatalf("unexpected tiers or time rules: %+v, %+v", rule.tiers, rule.timeRules)
+				}
+			}
+		}
 	}
 }
 

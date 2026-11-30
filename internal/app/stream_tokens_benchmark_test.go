@@ -1,10 +1,13 @@
 package app
 
 import (
+	"bufio"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func BenchmarkFirstTokenFrame(b *testing.B) {
@@ -34,6 +37,91 @@ func BenchmarkFirstTokenFrame(b *testing.B) {
 					b.Fatal("missing first token")
 				}
 			}
+		})
+	}
+}
+
+type firstOutputSink struct {
+	quotaFailWriter
+	tracker *firstTokenTracker
+	flushed time.Time
+}
+
+func (s *firstOutputSink) Flush() {
+	if s.flushed.IsZero() && !s.tracker.at.IsZero() {
+		s.flushed = time.Now()
+	}
+}
+
+func BenchmarkResponsesFirstOutput(b *testing.B) {
+	const body = `data: {"model":"test","choices":[{"delta":{"role":"assistant"}}]}` + "\n\n" + `data: {"choices":[{"delta":{"content":"hello"}}]}` + "\n\n"
+	var total time.Duration
+	for b.Loop() {
+		tracker := &firstTokenTracker{}
+		sink := &firstOutputSink{quotaFailWriter: quotaFailWriter{header: make(http.Header)}, tracker: tracker}
+		w := newStreamCaptureWriter(newFirstTokenWriter(sink, tracker), false)
+		resp := &http.Response{Body: io.NopCloser(strings.NewReader(body))}
+		tracker.started = time.Now()
+		_, err := streamChatCompletionsToResponses(w, resp, "resp_test", responsesEcho{})
+		if err != nil || sink.flushed.IsZero() {
+			b.Fatalf("first output missing: %v", err)
+		}
+		total += sink.flushed.Sub(tracker.started)
+	}
+	b.ReportMetric(float64(total.Nanoseconds())/float64(b.N), "ns/first-flush")
+}
+
+func BenchmarkResponsesHTTPFirstText(b *testing.B) {
+	for _, tc := range []struct{ name, body string }{
+		{"Chat", `data: {"model":"test","choices":[{"delta":{"role":"assistant"}}]}` + "\n\n" + `data: {"choices":[{"delta":{"content":"hello"}}]}` + "\n\n"},
+		{"Anthropic", `data: {"type":"message_start","message":{"model":"test"}}` + "\n\n" + `data: {"type":"content_block_start","index":0,"content_block":{"type":"text"}}` + "\n\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}` + "\n\n"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			ack := make(chan struct{}, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				tracker := &firstTokenTracker{started: time.Now()}
+				sink := newStreamCaptureWriter(newFirstTokenWriter(w, tracker), false)
+				tail := firstTokenReadFunc(func([]byte) (int, error) {
+					select {
+					case <-ack:
+						return 0, io.EOF
+					case <-r.Context().Done():
+						return 0, r.Context().Err()
+					}
+				})
+				body := io.NopCloser(io.MultiReader(strings.NewReader(tc.body), tail))
+				_, err := streamChatCompletionsToResponses(sink, &http.Response{Body: body}, "resp_test", responsesEcho{})
+				if err != nil {
+					b.Error(err)
+				}
+			}))
+			defer server.Close()
+			client := server.Client()
+			client.Timeout = 5 * time.Second
+			var total time.Duration
+			for b.Loop() {
+				start := time.Now()
+				resp, err := client.Get(server.URL)
+				if err != nil {
+					b.Fatal(err)
+				}
+				scanner := bufio.NewScanner(resp.Body)
+				seen := false
+				for scanner.Scan() {
+					if strings.Contains(scanner.Text(), `"delta":"hello"`) {
+						total += time.Since(start)
+						seen = true
+						ack <- struct{}{}
+						break
+					}
+				}
+				_, err = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+				if !seen || err != nil {
+					b.Fatalf("text=%t drain=%v scan=%v", seen, err, scanner.Err())
+				}
+			}
+			b.ReportMetric(float64(total.Nanoseconds())/float64(b.N), "ns/client-first-text")
 		})
 	}
 }
