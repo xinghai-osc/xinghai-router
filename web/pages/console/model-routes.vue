@@ -16,6 +16,7 @@ const routes = useResource(() => endpoints.getModelRoutes(), { data: [] as Model
 const channels = useResource(() => endpoints.getAdminChannels('?page_size=100'), { data: [] as Channel[], total: 0, page: 1, page_size: 100 })
 
 const channelNames = computed(() => new Map(channels.data.value.data.map(c => [c.id, c.name])))
+const channelById = computed(() => new Map(channels.data.value.data.map(channel => [channel.id, channel])))
 
 const dialogOpen = ref(false)
 const editingId = ref('')
@@ -159,7 +160,17 @@ async function toggleHidden(route: ModelRoute) {
           <tr v-for="route in filtered" :key="route.id">
             <td class="font-medium text-ink">{{ route.public_model }}</td>
             <td class="font-mono text-[13px] text-muted">{{ route.upstream_model }}</td>
-            <td class="text-sm text-muted">{{ channelNames.get(route.channel_id) ?? route.channel_id.slice(0, 8) }}</td>
+            <td>
+              <div class="flex flex-wrap items-center gap-2 text-sm text-muted">
+                <span>{{ channelNames.get(route.channel_id) ?? route.channel_id.slice(0, 8) }}</span>
+                <UiTooltip v-if="channelById.get(route.channel_id)?.auto_disabled" :content="channelById.get(route.channel_id)?.disabled_reason || t('admin.autoDisabled')">
+                  <UiBadge tone="warn" dot>{{ t('admin.autoDisabled') }}</UiBadge>
+                </UiTooltip>
+                <UiBadge v-else-if="channelById.get(route.channel_id) && !channelById.get(route.channel_id)?.enabled" tone="danger" dot>
+                  {{ t('common.disabled') }}
+                </UiBadge>
+              </div>
+            </td>
             <td class="num">{{ formatNumber(route.priority) }}</td>
             <td class="num">{{ formatNumber(route.weight) }}</td>
             <td>

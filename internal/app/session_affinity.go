@@ -396,7 +396,7 @@ func (s *Service) applySessionAffinity(key sessionAffinityKey, channels []channe
 // session.
 func pickSessionChannel(channels []channel, session string) int {
 	if len(channels) == 0 {
-		return -1
+		return 0
 	}
 	highestPriority := channels[0].priority
 	for _, ch := range channels[1:] {
