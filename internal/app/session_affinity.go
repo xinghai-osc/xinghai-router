@@ -389,30 +389,41 @@ func (s *Service) applySessionAffinity(key sessionAffinityKey, channels []channe
 	return channels
 }
 
-// pickSessionChannel assigns a session to one of the candidates, weighted by
-// channel weight, and returns its index. Channels without a positive weight are
-// only chosen when no candidate carries one, and the caller guarantees a
-// non-empty candidate list. The choice is seeded by the session id so it is
-// stable for every request of that session.
+// pickSessionChannel assigns a session to one of the highest-priority candidates,
+// weighted by channel weight, and returns its index. Channels without a positive
+// weight in that priority group fall back to the first candidate in the group.
+// The choice is seeded by the session id so it is stable for every request of that
+// session.
 func pickSessionChannel(channels []channel, session string) int {
-	seed := sessionSeed(session)
+	if len(channels) == 0 {
+		return -1
+	}
+	highestPriority := channels[0].priority
+	for _, ch := range channels[1:] {
+		if ch.priority > highestPriority {
+			highestPriority = ch.priority
+		}
+	}
 	first, total := -1, 0
 	for i, ch := range channels {
-		if ch.weight <= 0 {
+		if ch.priority != highestPriority {
 			continue
 		}
 		if first < 0 {
 			first = i
 		}
-		total += ch.weight
+		if ch.weight > 0 {
+			total += ch.weight
+		}
 	}
-	if first < 0 {
-		return 0
+	if first < 0 || total == 0 {
+		return first
 	}
+	seed := sessionSeed(session)
 	pick := int(seed[0])<<8 | int(seed[1])
 	pick %= total
 	for i, ch := range channels {
-		if ch.weight <= 0 {
+		if ch.priority != highestPriority || ch.weight <= 0 {
 			continue
 		}
 		pick -= ch.weight

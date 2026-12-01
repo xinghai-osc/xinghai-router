@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,29 @@ func TestSessionAffinityMovesWithFailover(t *testing.T) {
 	shrunk := []channel{affinityChannel(2, "opencode_go", 10, 1, "key-b", "key-c")}
 	if got := service.applySessionAffinity(key, shrunk); got[0].id != 2 || (got[0].keyID != "key-b" && got[0].keyID != "key-c") {
 		t.Fatalf("credential = %d/%q, want channel 2 on a live credential", got[0].id, got[0].keyID)
+	}
+}
+
+func TestSessionAffinityHonorsPriorityBeforeWeight(t *testing.T) {
+	channels := []channel{
+		affinityChannel(1, "openai", 100, 1, "key-high"),
+		affinityChannel(2, "openai", 10, 10000, "key-low"),
+	}
+	service := &Service{sessionAffinity: newSessionAffinityCache(time.Minute, 256)}
+	for i := 0; i < 128; i++ {
+		key := sessionAffinityKey{session: "priority-session-" + strconv.Itoa(i), model: "model"}
+		got := service.applySessionAffinity(key, append([]channel(nil), channels...))
+		if got[0].id != 1 {
+			t.Fatalf("session %q selected channel %d, want highest-priority channel 1", key.session, got[0].id)
+		}
+	}
+
+	zeroWeight := []channel{
+		affinityChannel(3, "openai", 100, 0, "key-high-zero"),
+		affinityChannel(4, "openai", 10, 10000, "key-low-weighted"),
+	}
+	if got := pickSessionChannel(zeroWeight, "zero-weight-high-priority"); got != 0 {
+		t.Fatalf("zero-weight highest-priority selection = %d, want 0", got)
 	}
 }
 
