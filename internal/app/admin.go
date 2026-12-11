@@ -1045,6 +1045,13 @@ func (s *Service) updateUser(w http.ResponseWriter, r *http.Request) {
 			changed["sessions_revoked"] = true
 			changed["api_keys_revoked"] = true
 		}
+		if !*in.Enabled {
+			if _, err = tx.Exec(r.Context(), `delete from user_sessions where user_id=$1`, userID); err != nil {
+				writeError(w, 500, "internal_error", "could not revoke sessions after disable")
+				return
+			}
+			changed["sessions_revoked"] = true
+		}
 		changed["enabled"] = *in.Enabled
 	}
 	if in.LeaderboardOptIn != nil {
