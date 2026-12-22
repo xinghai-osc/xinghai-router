@@ -40,18 +40,21 @@ const pageItems = computed<(number | 'ellipsis')[]>(() => {
         <span class="hidden sm:inline">{{ t('common.prev') }}</span>
       </UiButton>
 
-      <template v-for="(item, index) in pageItems" :key="`${item}-${index}`">
+      <span class="numeric px-2 text-xs text-muted sm:hidden">{{ t('site.sqPagePosition', { page, total: totalPages }) }}</span>
+      <div class="hidden items-center gap-1.5 sm:flex">
+        <template v-for="(item, index) in pageItems" :key="`${item}-${index}`">
         <span v-if="item === 'ellipsis'" class="px-1 text-sm text-faint" aria-hidden="true">…</span>
         <button
           v-else
           type="button"
-          class="glass-control numeric size-9 rounded-full border text-[13px] transition-colors duration-150"
-          :class="page === item ? 'border-clay bg-clay-soft text-clay' : 'border-line-strong text-muted hover:border-faint hover:text-ink'"
+          class="numeric size-9 rounded-control border text-[13px] transition-colors duration-150"
+          :class="page === item ? 'border-clay bg-clay-soft text-clay' : 'border-line bg-surface text-muted hover:border-faint hover:text-ink'"
           :aria-current="page === item ? 'page' : undefined"
           :aria-label="t('site.sqPageGoto', { page: item })"
           @click="page = item"
         >{{ item }}</button>
-      </template>
+        </template>
+      </div>
 
       <UiButton variant="secondary" size="sm" :disabled="!canNext" :aria-label="t('common.next')" @click="page += 1">
         <span class="hidden sm:inline">{{ t('common.next') }}</span>

@@ -1,6 +1,6 @@
 import { normalizeOrigin, resolveSiteOrigin } from '~/utils/site-url'
 
-const PUBLIC_ROUTES = ['/', '/models', '/rankings', '/pricing', '/terms', '/privacy']
+const PUBLIC_ROUTES = ['/', '/models', '/performance', '/rankings', '/pricing', '/terms', '/privacy']
 
 function escapeXml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')

@@ -11,7 +11,7 @@ const legalVersions = Object.fromEntries(['terms', 'privacy'].map(name => [
   legalVersion(readFileSync(new URL(`./pages/${name}.vue`, import.meta.url), 'utf8'), { en, zh, 'zh-Hant': zhHant }),
 ]))
 
-const publicRoutes = ['/', '/auth', '/auth/reset', '/redeem', '/activity', '/models', '/rankings', '/pricing', '/terms', '/privacy']
+const publicRoutes = ['/', '/auth', '/auth/reset', '/redeem', '/activity', '/models', '/performance', '/rankings', '/pricing', '/terms', '/privacy']
 const seoRoutes = [...publicRoutes, '/robots.txt', '/sitemap.xml']
 const noindexHeaders = { headers: { 'X-Robots-Tag': 'noindex, nofollow' } }
 

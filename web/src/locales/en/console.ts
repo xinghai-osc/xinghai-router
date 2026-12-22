@@ -1,4 +1,5 @@
 export default {
+  redeemCode: 'Redemption code',
   minimaxHelpTitle: 'MiniMax M Plan · H3 video generation',
   minimaxHelpIntro: 'Call the native MiniMax video API with your Xinghai Router API key. H3 is available on M Plan Explore and Build, subject to channel configuration and subscription access. Examples use the first gateway URL, replacing /v1 with /v2.',
   minimaxHelpAdmin: 'Channel administrators should select MiniMax M Plan, enter the M Plan subscription key, use https://api.minimax.cn without /v1, leave the path empty, and add MiniMax-H3. Account Cookie and Group ID credentials can be configured separately to query credits.',
@@ -122,6 +123,8 @@ export default {
   apiEndpoint: 'API endpoint',
 
   // ---- Overview ----
+  keySearch: 'Search name, prefix, group or model',
+  matchesOnPage: '{count} matches on this page',
   commandSearch: 'Search console',
   commandSearchDescription: 'Find a page in your workspace.',
   commandSearchPlaceholder: 'Search pages and settings…',
@@ -133,7 +136,7 @@ export default {
   overviewWelcomeFallback: 'Welcome back',
   overviewDescription: 'Keep track of your balance and request activity, and manage your API usage in one place.',
   overviewWallet: 'My wallet',
-  overviewFundsTitle: 'Account balances',
+  overviewFundsTitle: 'Personal account balances',
   overviewUsageTitle: 'This month',
   overviewStats: 'Workspace usage overview',
   overviewRequestsHint: 'Total requests this month',
@@ -277,6 +280,8 @@ export default {
   completionTokens: 'Completion',
   totalTokens: 'Total',
   requestId: 'Request ID',
+  requestPath: 'Request path',
+  upstreamPathLabel: 'Forwarded path',
   keyUsed: 'Key',
   subscriptionCovered: 'Subscription',
   duration: 'Total duration',

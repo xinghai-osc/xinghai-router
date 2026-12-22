@@ -17,48 +17,27 @@
   background-color: transparent;
 }
 
-:root .ui-card,
-:root .ui-table,
-:root [class*='rounded-card'][class*='bg-surface'],
-:root .console-sidebar,
-:root #console-mobile-nav {
-  background-color: color-mix(in srgb, var(--surface) var(--glass-panel-opacity), transparent);
-  background-image: var(--glass-sheen);
-  box-shadow: inset 0 1px 0 var(--glass-rim-soft);
-}
+@layer utilities {
+  :root:not([data-preset='tide'], [data-preset='shadcn']) :is(.ui-card, .ui-table, .console-sidebar, #console-mobile-nav) {
+    background-color: color-mix(in srgb, var(--surface) var(--glass-panel-opacity), transparent);
+    background-image: var(--glass-sheen);
+    box-shadow: inset 0 1px 0 var(--glass-rim-soft);
 
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root .ui-card,
-  :root .ui-table,
-  :root [class*='rounded-card'][class*='bg-surface'],
-  :root .console-sidebar,
-  :root #console-mobile-nav {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+      backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      background-color: var(--surface);
+      background-image: none;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
   }
 }
 
 :root .console-sidebar > .bg-surface,
 :root #console-mobile-nav > .bg-surface {
   background-color: transparent;
-}
-
-:root .glass-control {
-  box-shadow: inset 0 1px 0 var(--glass-rim-soft);
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  :root {
-    --glass-panel-opacity: 100%;
-  }
-
-  :root .ui-card,
-  :root .ui-table,
-  :root [class*='rounded-card'][class*='bg-surface'],
-  :root .console-sidebar,
-  :root #console-mobile-nav {
-    background-image: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
 }

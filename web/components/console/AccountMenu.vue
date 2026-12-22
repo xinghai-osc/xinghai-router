@@ -16,7 +16,7 @@ const initial = computed(() => {
     <template #trigger>
       <button
         type="button"
-        class="glass-control group flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-full border border-line/50 px-1.5 text-[13px] font-medium text-ink transition-colors duration-150 ease-out hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay data-[state=open]:bg-sunken sm:pr-2.5"
+        class="glass-control group flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-control border border-transparent px-1.5 text-[13px] font-medium text-ink transition-colors duration-150 ease-out hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay data-[state=open]:bg-sunken xl:pr-2.5"
         :aria-label="t('auth.accountMenu')"
       >
         <img
@@ -30,8 +30,8 @@ const initial = computed(() => {
           class="flex size-7 shrink-0 items-center justify-center rounded-full border border-clay/15 bg-clay-soft text-2xs font-semibold text-clay"
           aria-hidden="true"
         >{{ initial }}</span>
-        <span class="hidden max-w-28 truncate sm:block">{{ account?.name }}</span>
-        <ChevronDown class="hidden size-3.5 shrink-0 text-faint transition-transform duration-150 ease-out group-data-[state=open]:rotate-180 sm:block" aria-hidden="true" />
+        <span class="hidden max-w-28 truncate xl:block">{{ account?.name }}</span>
+        <ChevronDown class="hidden size-3.5 shrink-0 text-faint transition-transform duration-150 ease-out group-data-[state=open]:rotate-180 xl:block" aria-hidden="true" />
       </button>
     </template>
 

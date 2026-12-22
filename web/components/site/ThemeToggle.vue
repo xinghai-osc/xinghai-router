@@ -11,11 +11,11 @@ const { t } = useI18n()
       <template #trigger>
         <button
           type="button"
-          class="glass-control inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-line/50 text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink data-[state=open]:bg-sunken data-[state=open]:text-ink"
+          class="toolbar-trigger"
           :aria-label="t('theme.choosePreset', { name: t(`theme.${preset}Label`) })"
           :title="t('theme.choosePreset', { name: t(`theme.${preset}Label`) })"
         >
-          <Palette class="size-[18px]" />
+          <Palette class="size-[18px]" aria-hidden="true" />
         </button>
       </template>
 
@@ -38,14 +38,15 @@ const { t } = useI18n()
           <span class="block truncate">{{ t(`theme.${item.value}Label`) }}</span>
           <span class="block truncate text-2xs text-faint">{{ t(`theme.${item.value}Hint`) }}</span>
         </span>
-        <Check v-if="preset === item.value" class="size-3.5 shrink-0 text-clay" />
+        <Check v-if="preset === item.value" class="size-3.5 shrink-0 text-clay" aria-hidden="true" />
       </UiDropdownItem>
     </UiDropdownMenu>
 
     <button
       type="button"
-      class="glass-control inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-line/50 text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink data-[state=open]:bg-sunken data-[state=open]:text-ink"
+      class="toolbar-trigger"
       :aria-label="mode === 'dark' ? t('common.lightMode') : t('common.darkMode')"
+      :title="mode === 'dark' ? t('common.lightMode') : t('common.darkMode')"
       @click="toggleMode"
     >
       <Sun class="hidden size-[18px] dark:block" aria-hidden="true" />

@@ -41,6 +41,12 @@
   --shadow-glow: var(--shadow-glow);
 
   --text-2xs: 0.6875rem;
+
+  /* Spacing slots — semantic utilities (p-card, px-gutter, …). One-off gaps
+     keep using the numeric Tailwind scale; only values that must stay in
+     sync across components get a slot. Responsive steps live in :root below. */
+  --spacing-card: var(--space-card);
+  --spacing-gutter: var(--space-gutter);
 }
 
 :root {
@@ -51,11 +57,29 @@
   --app-display-tracking: -0.035em;
   --app-display-leading: 1.12;
   --radius-control-token: 10px;
-  --radius-card-token: 22px;
+  --radius-card-token: 16px;
   --radius-button-token: 10px;
   --layout-public-width: 80rem;
   --layout-console-width: 96rem;
   --motion-duration: 150ms;
-  --motion-enter-duration: 420ms;
+  --motion-enter-duration: 220ms;
   --shadow-glow: none;
+
+  /* Card/dialog inner padding: 16px on mobile, 20px from sm up. */
+  --space-card: 1rem;
+  /* Console page side inset: 12px mobile, 20px from sm, 28px from xl. */
+  --space-gutter: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --space-card: 1.25rem;
+    --space-gutter: 1.25rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  :root {
+    --space-gutter: 1.75rem;
+  }
 }

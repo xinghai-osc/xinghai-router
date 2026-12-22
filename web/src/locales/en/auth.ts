@@ -1,10 +1,15 @@
 export default {
+  showPassword: 'Show password',
+  hidePassword: 'Hide password',
+  identityRequired: 'Enter your email or username',
+  newPasswordLead: 'Enter your new password and confirm it below.',
+  requestNewLink: 'Request a new link',
   accountRestricted: 'This account is restricted. Contact support for help.',
   riskProbeNotice: 'Registering or continuing with a provider may run a network check of up to 2 seconds to prevent reward abuse. No camera or microphone access.',
   oauthContinue: 'Continue with {provider}',
 
   signInTitle: 'Sign in',
-  signInLead: 'Continue with your email and password.',
+  signInLead: 'Use your email or username to sign in.',
   signUpTitle: 'Create an account',
   signUpLead: 'Sign up to create API keys and start calling the gateway.',
   email: 'Email',

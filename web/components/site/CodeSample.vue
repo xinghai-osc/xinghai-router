@@ -7,7 +7,9 @@ const { t } = useI18n()
 const origin = ref('https://your-gateway.example.com')
 onMounted(() => { origin.value = window.location.origin })
 
-const active = ref('curl')
+const props = defineProps<{ model?: string; protocol?: 'openai' | 'anthropic' }>()
+const active = ref(props.protocol === 'anthropic' ? 'anthropic' : 'curl')
+const modelLiteral = computed(() => JSON.stringify(props.model || t('site.previewFallbackModel')).replaceAll("'", '\\u0027'))
 const sampleId = useId()
 
 const samples = computed(() => [
@@ -18,7 +20,7 @@ const samples = computed(() => [
   -H "Authorization: Bearer $XINGHAI_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "claude-sonnet-4",
+    "model": ${modelLiteral.value},
     "messages": [{"role": "user", "content": "${t('site.codeGreeting')}"}]
   }'`,
   },
@@ -34,7 +36,7 @@ client = OpenAI(
 )
 
 response = client.chat.completions.create(
-    model="claude-sonnet-4",
+    model=${modelLiteral.value},
     messages=[{"role": "user", "content": "${t('site.codeGreeting')}"}],
 )`,
   },
@@ -46,7 +48,7 @@ response = client.chat.completions.create(
   -H "anthropic-version: 2023-06-01" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "claude-sonnet-4",
+    "model": ${modelLiteral.value},
     "max_tokens": 1024,
     "messages": [{"role": "user", "content": "${t('site.codeGreeting')}"}]
   }'`,

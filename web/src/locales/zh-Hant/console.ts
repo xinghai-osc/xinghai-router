@@ -122,6 +122,8 @@ export default {
   apiEndpoint: 'API 地址',
 
   // ---- 總覽 ----
+  keySearch: '按名稱、前綴、分組或模型搜尋',
+  matchesOnPage: '本頁符合 {count} 筆',
   commandSearch: '搜尋控制台',
   commandSearchDescription: '快速找到工作空間中的頁面。',
   commandSearchPlaceholder: '搜尋頁面與設定…',
@@ -133,7 +135,7 @@ export default {
   overviewWelcomeFallback: '歡迎回來',
   overviewDescription: '查看賬戶資金與調用趨勢，在這裡管理你的 API 使用。',
   overviewWallet: '我的錢包',
-  overviewFundsTitle: '帳戶資金',
+  overviewFundsTitle: '個人帳戶資金',
   overviewUsageTitle: '本月用量',
   overviewStats: '工作空間呼叫概覽',
   overviewRequestsHint: '本月累計請求次數',
@@ -255,6 +257,8 @@ export default {
   completionTokens: '輸出',
   totalTokens: '合計',
   requestId: '請求 ID',
+  requestPath: '請求路徑',
+  upstreamPathLabel: '轉發路徑',
   keyUsed: '金鑰',
   subscriptionCovered: '使用訂閱',
   duration: '總耗時',

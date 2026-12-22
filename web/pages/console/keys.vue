@@ -129,7 +129,24 @@ function keyState(key: ApiKey): keyof typeof STATES {
   return 'active'
 }
 
-const rows = computed(() => keys.value.data.map(key => ({ key, state: STATES[keyState(key)] })))
+const search = ref('')
+const status = ref('')
+const statusOptions = computed(() => [
+  { value: '', label: t('console.statusAll') },
+  ...Object.entries(STATES).map(([value, state]) => ({ value, label: t(state.labelKey) })),
+])
+const rows = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  return keys.value.data.filter(key => {
+    if (status.value && keyState(key) !== status.value) return false
+    return !term || [key.name, key.key_prefix, key.group_name, ...(key.allowed_models || [])].some(value => value?.toLowerCase().includes(term))
+  }).map(key => ({ key, state: STATES[keyState(key)] }))
+})
+
+function resetFilters() {
+  search.value = ''
+  status.value = ''
+}
 
 /** `<input type="date">` speaks local `YYYY-MM-DD`; the API speaks RFC3339. */
 function toDateInput(value: string | null): string {
@@ -400,39 +417,51 @@ onMounted(() => { if (route.query.create) openCreate() })
         </UiButton>
       </template>
 
-      <div class="px-5 py-4">
+      <div class="space-y-3 p-3 sm:p-4">
+        <div v-if="keys.data.length" class="flex flex-wrap items-center gap-2">
+          <ConsoleOpsSearch v-model="search" :placeholder="t('console.keySearch')" />
+          <div class="w-36"><UiSelect v-model="status" :options="statusOptions" /></div>
+          <UiButton v-if="status || search" variant="ghost" size="sm" @click="resetFilters">{{ t('common.reset') }}</UiButton>
+          <span v-if="!pending && !error" class="numeric ml-auto text-xs text-muted" role="status">{{ t('common.totalItems', { total: rows.length }) }}</span>
+        </div>
         <ConsoleUserDataState
           :pending="pending"
           :error="error"
-          :empty="!keys.data.length"
+          :retry="refresh"
+          :empty="!rows.length"
           :rows="5"
           :empty-icon="KeyRound"
-          :empty-title="t('console.keysEmptyTitle')"
-          :empty-description="t('console.keysEmptyBody')"
+          :empty-title="t(keys.data.length ? 'console.noMatchTitle' : 'console.keysEmptyTitle')"
+          :empty-description="t(keys.data.length ? 'console.noMatchBody' : 'console.keysEmptyBody')"
         >
           <template #empty-action>
-            <UiButton size="sm" @click="openCreate">{{ t('console.createKey') }}</UiButton>
+            <UiButton v-if="keys.data.length" variant="secondary" size="sm" @click="resetFilters">{{ t('common.reset') }}</UiButton>
+            <UiButton v-else size="sm" @click="openCreate">{{ t('console.createKey') }}</UiButton>
           </template>
 
-          <UiTable>
+          <UiTable dense>
             <thead>
               <tr>
                 <th>{{ t('common.name') }}</th>
-                <th>{{ t('console.keyPrefix') }}</th>
+                <th>{{ t('common.status') }}</th>
                 <th>{{ t('console.group') }}</th>
                 <th>{{ t('console.keyAllowedModels') }}</th>
                 <th>{{ t('console.keySubscription') }}</th>
-                <th>{{ t('common.status') }}</th>
                 <th>{{ t('console.keyExpiry') }}</th>
                 <th>{{ t('console.keyLastUsed') }}</th>
                 <th>{{ t('common.createdAt') }}</th>
-                <th class="text-right">{{ t('common.actions') }}</th>
+                <th class="sticky right-0 bg-surface text-right">{{ t('common.actions') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="{ key, state } in rows" :key="key.id">
-                <td class="font-medium">{{ key.name }}</td>
-                <td><code class="font-mono text-[13px] text-muted">{{ key.key_prefix }}</code></td>
+                <td>
+                  <div class="w-36 [overflow-wrap:anywhere] sm:w-44">
+                    <p class="font-medium">{{ key.name }}</p>
+                    <code class="font-mono text-xs text-muted" :title="t('console.keyPrefix')">{{ key.key_prefix }}</code>
+                  </div>
+                </td>
+                <td><UiBadge :tone="state.tone" dot>{{ t(state.labelKey) }}</UiBadge></td>
                 <td class="text-muted">{{ key.group_name || t('console.keyGroupDefault') }}</td>
                 <td>
                   <span v-if="!key.allowed_models?.length" class="text-faint">{{ t('console.keyAllModels') }}</span>
@@ -442,16 +471,13 @@ onMounted(() => { if (route.query.create) openCreate() })
                   </span>
                 </td>
                 <td class="text-muted">{{ key.subscription_name || t('console.keySubscriptionAuto') }}</td>
-                <td>
-                  <UiBadge :tone="state.tone" dot>{{ t(state.labelKey) }}</UiBadge>
-                </td>
                 <td class="text-muted">{{ key.expires_at ? formatDateTime(key.expires_at) : t('console.keyNeverExpires') }}</td>
                 <td class="text-muted">{{ key.last_used_at ? formatDateTime(key.last_used_at) : t('console.keyNeverUsed') }}</td>
                 <td class="text-muted">{{ formatDateTime(key.created_at) }}</td>
-                <td class="text-right">
+                <td class="sticky right-0 bg-surface text-right">
                   <UiDropdownMenu>
                     <template #trigger>
-                      <UiButton variant="ghost" size="icon" :aria-label="t('common.actions')">
+                      <UiButton variant="ghost" size="icon" :aria-label="`${t('common.actions')} · ${key.name}`">
                         <MoreHorizontal class="size-4" />
                       </UiButton>
                     </template>
@@ -552,6 +578,10 @@ onMounted(() => { if (route.query.create) openCreate() })
 
         <UiSkeleton v-if="keyQuota.pending.value" :rows="3" />
 
+        <UiAlert v-else-if="keyQuota.error.value" tone="danger" :title="t('common.loadFailed')">
+          {{ keyQuota.error.value }}
+          <UiButton variant="link" size="sm" @click="keyQuota.refresh()">{{ t('common.retry') }}</UiButton>
+        </UiAlert>
         <div v-else-if="!keyQuota.data.value.limits.length" class="rounded-control border border-dashed border-line px-4 py-6 text-center">
           <p class="text-[13px] text-muted">{{ t('console.quotaNoLimits') }}</p>
           <p class="mt-1 text-[13px] text-faint">{{ t('console.quotaNoLimitsHint') }}</p>

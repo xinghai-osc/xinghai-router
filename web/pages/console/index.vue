@@ -61,7 +61,7 @@ async function refreshDashboard() {
   if (dashboardRefreshing.value) return
   dashboardRefreshing.value = true
   try {
-    await Promise.all([loadAccount(true), refreshDaily(), refreshSummary(), refreshHeatmap()])
+    await Promise.all([loadAccount(true), refreshDaily(), refreshSummary(), heatmapStarted.value && refreshHeatmap()])
   } finally {
     dashboardRefreshing.value = false
   }
@@ -100,58 +100,55 @@ const quickLinks = computed(() => [
 </script>
 
 <template>
-  <div class="console-overview min-w-0 space-y-5">
-    <header class="flex flex-wrap items-end justify-between gap-4">
+  <div class="console-overview min-w-0 space-y-4">
+    <header class="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
       <div class="min-w-0">
-        <p class="text-xs font-medium text-muted [overflow-wrap:anywhere]">{{ accountName ? t('console.overviewWelcome', { name: accountName }) : t('console.overviewWelcomeFallback') }}</p>
-        <h1 class="mt-1 text-3xl leading-tight font-semibold tracking-tight text-ink sm:text-4xl">{{ t('console.overviewTitle') }}</h1>
+        <h1 class="text-xl leading-tight font-semibold tracking-tight text-ink sm:text-2xl">{{ t('console.overviewTitle') }}</h1>
+        <div class="mt-1 flex flex-wrap gap-x-3 text-xs leading-5 text-muted">
+          <span class="[overflow-wrap:anywhere]">{{ accountName ? t('console.overviewWelcome', { name: accountName }) : t('console.overviewWelcomeFallback') }}</span>
+          <time v-if="mounted" :datetime="today.day">{{ dateCaption }}</time>
+        </div>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <time v-if="mounted" class="numeric mr-1 text-xs text-muted" :datetime="today.day">{{ dateCaption }}</time>
-        <UiButton size="sm" variant="ghost" :loading="dashboardRefreshing" :aria-label="t('console.overviewRefresh')" @click="refreshDashboard">
-          <RefreshCw class="size-4" aria-hidden="true" />{{ t('console.overviewRefresh') }}
+        <UiButton size="sm" variant="secondary" :loading="dashboardRefreshing" :aria-label="t('console.overviewRefresh')" @click="refreshDashboard">
+          <RefreshCw class="size-4" aria-hidden="true" />{{ t('common.refresh') }}
         </UiButton>
+        <UiButton size="sm" to="/console/keys?create=1"><KeyRound class="size-4" aria-hidden="true" />{{ t('console.quickCreateKey') }}</UiButton>
       </div>
     </header>
 
-    <section class="hero overflow-hidden rounded-card border border-line-strong bg-surface" :aria-label="t('console.overviewStats')">
-      <div class="hero-readout relative isolate overflow-hidden px-5 py-6 sm:px-7 sm:py-8">
-        <ConsoleOverviewTide />
-        <div class="relative flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-          <h2 class="flex items-center gap-2 text-sm font-semibold text-ink sm:text-base"><Activity class="size-4 text-clay" aria-hidden="true" />{{ t('console.overviewTodayRequests') }}</h2>
-          <span v-if="workspace" class="max-w-full rounded-full border border-line-strong bg-surface px-3 py-1 text-2xs font-medium text-muted [overflow-wrap:anywhere]">{{ t('console.workspaceActive', { name: workspace.name }) }}</span>
-        </div>
-        <div class="relative mt-2" :aria-busy="!mounted || pending">
-          <UiSkeleton v-if="!mounted || pending" class="h-16 w-48 max-w-full" />
-          <p v-else class="readout font-medium text-ink tabular-nums [overflow-wrap:anywhere]">{{ error ? t('console.overviewUnavailable') : formatNumber(today.requests) }}</p>
-          <p class="mt-2 flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
+    <UiCard flush :aria-label="t('console.overviewStats')">
+      <div class="grid items-center gap-4 p-card sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:gap-5">
+        <div class="min-w-0" :aria-busy="!mounted || pending">
+          <h2 class="text-[13px] font-medium text-muted">{{ t('console.overviewTodayRequests') }}</h2>
+          <UiSkeleton v-if="!mounted || pending" class="my-2 h-9 w-32 max-w-full" />
+          <p v-else class="numeric my-1 text-3xl font-semibold tracking-tight text-ink [overflow-wrap:anywhere] xl:text-4xl">{{ error ? t('console.overviewUnavailable') : formatNumber(today.requests) }}</p>
+          <p class="flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
             {{ t('console.overviewTodayTokens') }}
-            <span v-if="mounted && !pending" class="numeric font-semibold text-ink">{{ error ? t('console.overviewUnavailable') : formatNumber(today.total) }}</span>
+            <span v-if="mounted && !pending" class="numeric font-medium text-ink [overflow-wrap:anywhere]">{{ error ? t('console.overviewUnavailable') : formatNumber(today.total) }}</span>
           </p>
         </div>
-      </div>
-      <div class="border-t border-line bg-sunken/50 px-5 py-4 sm:px-7">
-        <dl class="grid grid-cols-3 gap-2 divide-x divide-line sm:gap-4" :aria-busy="!mounted || summaryPending">
-          <div v-for="metric in monthlyMetrics" :key="metric.label" class="min-w-0 pr-1" :title="metric.hint">
-            <dt class="text-2xs text-muted sm:text-xs">{{ metric.label }}</dt>
-            <dd class="numeric mt-1 text-base font-medium tracking-tight text-ink [overflow-wrap:anywhere] sm:text-2xl">
-              <UiSkeleton v-if="!mounted || summaryPending" class="h-7 w-24 max-w-full" />
+        <dl class="grid gap-2 border-t border-line pt-3 min-[440px]:grid-cols-3 sm:gap-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5" :aria-busy="!mounted || summaryPending">
+          <div v-for="metric in monthlyMetrics" :key="metric.label" class="flex min-w-0 items-baseline justify-between gap-2 min-[440px]:block" :title="metric.hint">
+            <dt class="shrink-0 text-xs text-muted sm:text-[13px]">{{ metric.label }}</dt>
+            <dd class="numeric text-base font-semibold tracking-tight text-ink [overflow-wrap:anywhere] min-[440px]:mt-1 sm:text-xl xl:text-2xl">
+              <UiSkeleton v-if="!mounted || summaryPending" class="h-7 w-20 max-w-full" />
               <template v-else>{{ summaryError ? t('console.overviewUnavailable') : metric.value }}</template>
             </dd>
           </div>
         </dl>
-        <UiAlert v-if="summaryError" class="mt-3" tone="danger" :title="t('console.overviewSummaryError')">
-          <p class="[overflow-wrap:anywhere]">{{ summaryError }}</p>
-          <UiButton class="mt-2" variant="secondary" size="sm" @click="refreshSummary()">{{ t('console.overviewRetry') }}</UiButton>
-        </UiAlert>
       </div>
-    </section>
+    </UiCard>
+    <UiAlert v-if="summaryError" tone="danger" :title="t('console.overviewSummaryError')">
+      <p class="[overflow-wrap:anywhere]">{{ summaryError }}</p>
+      <UiButton class="mt-2" variant="secondary" size="sm" @click="refreshSummary()">{{ t('console.overviewRetry') }}</UiButton>
+    </UiAlert>
 
-    <div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1.64fr)_minmax(17rem,1fr)]">
-      <UiCard class="overview-panel" :title="t('console.dailyTokens')">
+    <div class="grid gap-4 md:grid-cols-[minmax(0,1.7fr)_minmax(16rem,1fr)]">
+      <UiCard class="flex flex-col [&>footer]:mt-auto" :title="t('console.dailyTokens')" :description="workspace ? t('console.workspaceActive', { name: workspace.is_personal ? t('console.workspacePersonal') : workspace.name }) : undefined">
         <template #actions>
           <div class="flex rounded-control border border-line bg-sunken p-0.5" role="group" :aria-label="t('console.overviewChartRange')">
-            <button v-for="days in periods" :key="days" type="button" class="rounded-lg px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-clay" :class="period === days ? 'bg-surface text-ink' : 'text-muted hover:text-ink'" :aria-pressed="period === days" @click="period = days">
+            <button v-for="days in periods" :key="days" type="button" class="rounded-control px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-clay" :class="period === days ? 'bg-surface text-ink' : 'text-muted hover:text-ink'" :aria-pressed="period === days" @click="period = days">
               {{ t('console.overviewDays', { days }) }}
             </button>
           </div>
@@ -167,7 +164,7 @@ const quickLinks = computed(() => [
         <div v-else class="space-y-3">
           <div aria-live="polite" aria-atomic="true">
             <p class="text-xs text-muted">{{ t('console.overviewChartTotal', { days: period }) }}</p>
-            <p class="numeric mt-1 text-3xl font-medium tracking-tight text-ink [overflow-wrap:anywhere]">{{ formatNumber(dailyTokensTotal) }}</p>
+            <p class="numeric mt-1 text-2xl font-semibold tracking-tight text-ink [overflow-wrap:anywhere]">{{ formatNumber(dailyTokensTotal) }}</p>
           </div>
           <ConsoleOverviewTokenTrend :points="daily" />
         </div>
@@ -176,20 +173,20 @@ const quickLinks = computed(() => [
         </template>
       </UiCard>
 
-      <UiCard class="overview-panel" :title="t('console.overviewFundsTitle')">
+      <UiCard class="flex flex-col [&>footer]:mt-auto" :title="t('console.overviewFundsTitle')">
         <UiAlert v-if="accountError" tone="danger" :title="t('console.overviewAccountError')">
           <p class="[overflow-wrap:anywhere]">{{ accountError }}</p>
           <UiButton class="mt-2" variant="secondary" size="sm" @click="loadAccount(true)">{{ t('console.overviewRetry') }}</UiButton>
         </UiAlert>
         <dl class="divide-y divide-line" :aria-busy="!account && !accountError">
           <div v-for="metric in funds" :key="metric.label" class="flex items-start gap-3 py-4 first:pt-0 last:pb-0">
-            <span class="grid size-9 shrink-0 place-items-center rounded-control border border-line bg-sunken text-clay"><component :is="metric.icon" class="size-4" aria-hidden="true" /></span>
+            <span class="mt-0.5 shrink-0 text-muted"><component :is="metric.icon" class="size-4" aria-hidden="true" /></span>
             <div class="min-w-0 flex-1">
               <dt class="text-xs font-medium text-muted">{{ metric.label }}</dt>
               <dd class="mt-0.5">
                 <UiSkeleton v-if="!account && !accountError" class="h-6 w-20" />
                 <span v-else class="numeric text-xl font-medium tracking-tight text-ink [overflow-wrap:anywhere]">{{ accountError ? t('console.overviewUnavailable') : formatMoney(metric.value) }}</span>
-                <p class="mt-0.5 text-2xs leading-5 text-muted">{{ metric.hint }}</p>
+                <p class="mt-0.5 text-xs leading-5 text-muted">{{ metric.hint }}</p>
               </dd>
             </div>
           </div>
@@ -200,20 +197,29 @@ const quickLinks = computed(() => [
       </UiCard>
     </div>
 
-    <UiCard class="overview-panel" :title="t('console.quickActions')" flush>
-      <ul class="grid gap-2 px-3 pb-3 sm:grid-cols-2 2xl:grid-cols-4">
-        <li v-for="link in quickLinks" :key="link.to">
-          <NuxtLink :to="link.to" class="flex h-full items-center gap-3 rounded-control p-3 hover:bg-sunken focus-visible:outline-2 focus-visible:outline-clay">
-            <span class="grid size-9 shrink-0 place-items-center rounded-control bg-clay-soft text-clay"><component :is="link.icon" class="size-4" aria-hidden="true" /></span>
-            <span class="min-w-0 flex-1"><span class="block text-sm font-medium text-ink">{{ link.title }}</span><span class="mt-0.5 block text-xs leading-5 text-muted">{{ link.hint }}</span></span>
-            <ArrowRight class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-          </NuxtLink>
-        </li>
-      </ul>
+    <nav class="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-line bg-line md:grid-cols-4" :aria-label="t('console.quickActions')">
+      <NuxtLink v-for="link in quickLinks" :key="link.to" :to="link.to" :title="link.hint" class="flex min-h-12 items-center gap-2 bg-surface px-3 py-2 text-[13px] font-medium text-ink transition-colors duration-150 ease-out hover:bg-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-clay sm:px-4">
+        <component :is="link.icon" class="size-4 shrink-0 text-clay" aria-hidden="true" />
+        <span class="min-w-0 flex-1">{{ link.title }}</span>
+        <ArrowRight class="hidden size-3.5 shrink-0 text-muted xl:block" aria-hidden="true" />
+      </NuxtLink>
+    </nav>
+
+    <UiCard :title="t('console.apiEndpoint')" :description="t('console.apiEndpointHint')">
+      <div class="space-y-3">
+        <p class="text-xs font-medium text-muted">{{ t('console.overviewBaseUrl') }}</p>
+        <div class="flex flex-wrap items-center gap-2 rounded-control border border-line bg-sunken px-3 py-2">
+          <code class="min-w-0 flex-1 basis-48 font-mono text-[13px] leading-6 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{{ endpointUrl }}</code>
+          <ConsoleUserCopyButton :value="endpointUrl" :label="t('console.overviewCopyEndpoint')" :success-message="t('console.endpointCopied')" />
+        </div>
+        <ConsoleMiniMaxApiHelp :base-url="endpointUrls[0]!" />
+        <ConsoleMediaApiHelp :base-url="endpointUrls[0]!" />
+      </div>
+      <template #footer><p class="text-xs leading-5 text-muted">{{ t('console.overviewEndpointNote') }}</p></template>
     </UiCard>
 
     <div ref="heatmapTarget" class="min-w-0">
-      <UiCard class="overview-panel" :title="t('console.callHeatmap')" :description="t('console.callHeatmapHint')">
+      <UiCard :title="t('console.callHeatmap')" :description="t('console.callHeatmapHint')">
         <template #actions>
           <span v-if="heatmapStarted && !heatmapPending && !heatmapError" class="numeric max-w-full rounded-control bg-clay-soft px-2.5 py-1 text-xs font-medium text-clay [overflow-wrap:anywhere]">
             {{ t('console.heatmapTotal', { count: formatNumber(heatmapTotal) }) }}
@@ -231,27 +237,5 @@ const quickLinks = computed(() => [
         </div>
       </UiCard>
     </div>
-
-    <UiCard class="overview-panel" :title="t('console.apiEndpoint')" :description="t('console.apiEndpointHint')">
-      <div class="space-y-3">
-        <p class="text-xs font-medium text-muted">{{ t('console.overviewBaseUrl') }}</p>
-        <code class="block min-w-0 whitespace-pre-wrap rounded-control border border-line bg-sunken px-3 py-3 font-mono text-[13px] leading-6 text-ink [overflow-wrap:anywhere]">{{ endpointUrl }}</code>
-        <ConsoleUserCopyButton :value="endpointUrl" :label="t('console.overviewCopyEndpoint')" :success-message="t('console.endpointCopied')" />
-        <ConsoleMiniMaxApiHelp :base-url="endpointUrls[0]!" />
-        <ConsoleMediaApiHelp :base-url="endpointUrls[0]!" />
-      </div>
-      <template #footer><p class="text-xs leading-5 text-muted">{{ t('console.overviewEndpointNote') }}</p></template>
-    </UiCard>
   </div>
 </template>
-
-<style scoped>
-.hero-readout {
-  background-color: color-mix(in srgb, var(--clay) 8%, var(--surface));
-  background-image: radial-gradient(color-mix(in srgb, var(--clay) 19%, transparent) 0.7px, transparent 0.8px);
-  background-size: 16px 16px;
-}
-.readout { font-size: clamp(3.25rem, 6vw, 5.25rem); line-height: 1.1; letter-spacing: -0.055em; }
-.overview-panel :deep(.ui-card-header) { border-bottom: 0; background: transparent; padding-bottom: 0.75rem; }
-.overview-panel :deep(.ui-card-header h2) { font-size: 1.125rem; }
-</style>

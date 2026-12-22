@@ -26,20 +26,20 @@ const { t } = useI18n()
 
 <template>
   <div
-    role="alert"
+    :role="tone === 'danger' ? 'alert' : 'status'"
     :class="cn('animate-fade flex items-start gap-2.5 rounded-control border px-3.5 py-2.5 text-[13px]', TONES[tone])"
   >
-    <component :is="ICONS[tone]" class="mt-0.5 size-4 shrink-0" />
-    <div class="min-w-0 flex-1">
+    <component :is="ICONS[tone]" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+    <div class="min-w-0 flex-1 wrap-anywhere">
       <p v-if="title" class="font-medium">{{ title }}</p>
-      <div :class="title && 'mt-0.5 opacity-90'">
+      <div :class="title && 'mt-0.5 empty:hidden'">
         <slot />
       </div>
     </div>
     <button
       v-if="dismissible"
       type="button"
-      class="-mt-0.5 -mr-1 shrink-0 rounded p-1 opacity-60 transition-opacity hover:opacity-100"
+      class="-my-1.5 -mr-2 flex size-8 shrink-0 items-center justify-center rounded-control opacity-80 transition-colors duration-150 ease-out hover:bg-ink/5 hover:opacity-100"
       :aria-label="t('common.close')"
       @click="$emit('dismiss')"
     >

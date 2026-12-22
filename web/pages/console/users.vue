@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Users } from 'lucide-vue-next'
+import { MoreHorizontal, Plus, Users } from 'lucide-vue-next'
 import { endpoints, type AdminUserSubscription, type BillingPeriod, type Group, type SubscriptionProduct, type User, type UserBatchUpdateForm, type UserCreate, type UserUpdate } from '~/src/api'
 import { formatCurrency, formatDateTime, formatMoney, formatNumber } from '~/src/format'
 import { periodLabel, tierOptions, tierPrices } from '~/src/subscriptions'
@@ -66,7 +66,11 @@ const groups = useResource(() => endpoints.getAdminGroups('?page_size=100'), { d
 
 const search = ref('')
 
-watch(search, () => { clearSelection(); page.value = 1; void users.refresh() })
+watch(search, () => {
+  clearSelection()
+  if (page.value !== 1) page.value = 1
+  else void users.refresh()
+})
 
 const selectableUsers = computed(() => users.data.value.data.filter(user => canManageUser(account.value, user)))
 const selectedUsers = computed(() => users.data.value.data.filter(user => selected.value.has(user.id)))
@@ -684,13 +688,9 @@ async function issueResetCards() {
   <div v-else class="space-y-4">
     <ConsoleOpsPageHeader :lead="t('admin.usersLead')">
       <template #actions>
-        <template v-if="canManage && selectedCount > 0">
-          <UiBadge tone="outline" class="text-xs">{{ t('admin.selectedCount', { count: selectedCount }) }}</UiBadge>
-          <UiButton variant="secondary" size="sm" @click="openBatch">{{ t('admin.batchEdit') }}</UiButton>
-        </template>
-        <UiButton v-if="canManage" size="sm" @click="openCreate">{{ t('admin.createUser') }}</UiButton>
         <ConsoleOpsSearch v-model="search" :placeholder="t('admin.usersSearchPlaceholder')" />
-        <UiButton variant="secondary" size="sm" @click="users.refresh()">{{ t('common.refresh') }}</UiButton>
+        <UiButton variant="secondary" size="sm" :loading="users.pending.value" @click="users.refresh()">{{ t('common.refresh') }}</UiButton>
+        <UiButton v-if="canManage" size="sm" @click="openCreate"><Plus class="size-4" aria-hidden="true" />{{ t('admin.createUser') }}</UiButton>
       </template>
     </ConsoleOpsPageHeader>
 
@@ -699,25 +699,27 @@ async function issueResetCards() {
     <ConsoleOpsListState
       :pending="users.pending.value"
       :error="users.error.value"
+      :retry="users.refresh"
       :empty="!users.data.value.data.length"
       :empty-icon="Users"
-      :empty-title="t('admin.usersEmptyTitle')"
-      :empty-description="t('admin.usersEmptyBody')"
+      :empty-title="t(search.trim() ? 'admin.noResultsTitle' : 'admin.usersEmptyTitle')"
+      :empty-description="t(search.trim() ? 'admin.noResultsBody' : 'admin.usersEmptyBody')"
     >
-      <div v-if="!users.data.value.data.length" class="rounded-card border border-line bg-surface">
-        <UiEmptyState :title="t('admin.noResultsTitle')" :description="t('admin.noResultsBody')" />
+      <template v-if="search.trim()" #empty-action>
+        <UiButton variant="secondary" size="sm" @click="search = ''">{{ t('common.reset') }}</UiButton>
+      </template>
+      <div v-if="canManage && selectedCount" class="sticky top-14 z-10 mb-2 flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface p-2">
+        <span class="numeric mr-auto px-1 text-[13px] font-medium text-ink" role="status">{{ t('admin.selectedCount', { count: selectedCount }) }}</span>
+        <UiButton variant="ghost" size="sm" @click="clearSelection">{{ t('common.cancel') }}</UiButton>
+        <UiButton size="sm" @click="openBatch">{{ t('admin.batchEdit') }}</UiButton>
       </div>
-
-      <UiTable v-else>
+      <UiTable dense>
         <thead>
           <tr>
             <th v-if="canManage" class="w-10">
                <UiCheckbox :model-value="allSelected" :aria-label="t('admin.selectAllUsers')" @update:model-value="toggleAll" />
              </th>
-             <th>{{ t('admin.id') }}</th>
-            <th>{{ t('admin.email') }}</th>
-            <th>{{ t('common.name') }}</th>
-            <th>{{ t('admin.inviter') }}</th>
+            <th>{{ t('admin.user') }}</th>
             <th>{{ t('admin.role') }}</th>
             <th>{{ t('common.status') }}</th>
             <th class="num">{{ t('admin.balance') }}</th>
@@ -726,8 +728,9 @@ async function issueResetCards() {
              <th class="num">{{ t('admin.maxConcurrency') }}</th>
 
             <th>{{ t('admin.groups') }}</th>
+            <th>{{ t('admin.inviter') }}</th>
             <th>{{ t('common.createdAt') }}</th>
-            <th v-if="canManage || canAdjustWallet">{{ t('common.actions') }}</th>
+            <th v-if="canManage || canAdjustWallet" class="sticky right-0 bg-surface text-right">{{ t('common.actions') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -740,12 +743,11 @@ async function issueResetCards() {
                  @update:model-value="toggleSelected(user)"
                />
              </td>
-             <td class="font-mono text-[13px] text-faint">{{ user.id }}</td>
-            <td class="font-medium text-ink">{{ user.email }}</td>
-            <td class="text-muted">{{ user.name }}</td>
             <td>
-              <span v-if="user.inviter_id" class="text-muted">{{ user.inviter_name || user.inviter_email || user.inviter_id }}</span>
-              <span v-else class="text-faint">{{ t('common.none') }}</span>
+              <div class="w-40 [overflow-wrap:anywhere] sm:w-52">
+                <p class="font-medium text-ink">{{ user.name }} <span class="numeric text-xs font-normal text-muted">#{{ user.id }}</span></p>
+                <p class="text-xs text-muted">{{ user.email }}</p>
+              </div>
             </td>
             <td><UiBadge :tone="roleTone(user.role)">{{ roleLabel(user.role) }}</UiBadge></td>
             <td>
@@ -764,12 +766,23 @@ async function issueResetCards() {
               </div>
               <span v-else class="text-faint">{{ t('common.none') }}</span>
             </td>
+            <td>
+              <span v-if="user.inviter_id" class="text-muted">{{ user.inviter_name || user.inviter_email || user.inviter_id }}</span>
+              <span v-else class="text-faint">{{ t('common.none') }}</span>
+            </td>
             <td class="text-muted whitespace-nowrap">{{ formatDateTime(user.created_at) }}</td>
-            <td v-if="canManage || canAdjustWallet">
-              <div class="flex gap-1">
-                <UiButton v-if="canManageUser(account, user)" variant="ghost" size="sm" @click="openManage(user)">{{ t('admin.manage') }}</UiButton>
-                <UiButton v-if="canAdjustWallet" variant="ghost" size="sm" @click="openAdjustBalance(user)">{{ t('admin.adjustBalance') }}</UiButton>
-                <UiButton v-if="canManageGroups" variant="ghost" size="sm" @click="openSubscriptions(user)">{{ t('admin.subscriptions') }}</UiButton>
+            <td v-if="canManage || canAdjustWallet" class="sticky right-0 bg-surface text-right">
+              <div class="flex items-center justify-end gap-1">
+                <UiButton v-if="canManageUser(account, user)" class="hidden sm:inline-flex" variant="ghost" size="sm" @click="openManage(user)">{{ t('admin.manage') }}</UiButton>
+                <UiDropdownMenu v-if="canManageUser(account, user) || canAdjustWallet || canManageGroups">
+                  <template #trigger>
+                    <UiButton variant="ghost" size="icon" :aria-label="`${t('common.actions')} · ${user.email}`"><MoreHorizontal class="size-4" /></UiButton>
+                  </template>
+                  <UiDropdownItem as="label" class="max-w-60 truncate">{{ user.email }}</UiDropdownItem>
+                  <UiDropdownItem v-if="canManageUser(account, user)" @select="openManage(user)">{{ t('admin.manage') }}</UiDropdownItem>
+                  <UiDropdownItem v-if="canAdjustWallet" @select="openAdjustBalance(user)">{{ t('admin.adjustBalance') }}</UiDropdownItem>
+                  <UiDropdownItem v-if="canManageGroups" @select="openSubscriptions(user)">{{ t('admin.subscriptions') }}</UiDropdownItem>
+                </UiDropdownMenu>
               </div>
             </td>
           </tr>

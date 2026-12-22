@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Check, Copy, FileText, Gauge, Plus } from 'lucide-vue-next'
+import { Check, Copy, Gauge, Plus } from 'lucide-vue-next'
 import { useClipboard } from '@vueuse/core'
+import { formatNumber } from '~/src/format'
 import {
   effectivePrice, formatContextWindow, formatLatency, formatRatio, formatSquarePrice, formatSuccessRate, getDisplayGroup, modelPerformance,
   type SquareModel, type TokenUnit,
@@ -20,7 +21,8 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { copy, copied } = useClipboard({ copiedDuring: 1400 })
+const { toast } = useToast()
+const { copy, copied } = useClipboard({ copiedDuring: 1400, legacy: true })
 const performance = computed(() => modelPerformance(props.model))
 const displayGroup = computed(() => getDisplayGroup(props.model, props.group))
 const prices = computed(() => [
@@ -33,53 +35,38 @@ function selectModel() {
   emit('select', props.model)
 }
 
-function isInternalControl(target: EventTarget | null) {
-  return target instanceof Element && Boolean(target.closest('button, a, input, select, textarea, [role="link"]'))
-}
-
-function onCardClick(event: MouseEvent) {
-  if (!isInternalControl(event.target)) selectModel()
-}
-
-function onCardKeydown(event: KeyboardEvent) {
-  if (isInternalControl(event.target)) return
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  selectModel()
-}
-
-function copyModel() {
-  copy(props.model.model)
+async function copyModel() {
+  try { await copy(props.model.model) } catch { toast.error(t('common.actionFailed')) }
 }
 </script>
 
 <template>
   <article
-    role="button"
-    tabindex="0"
-    class="group flex min-h-[350px] flex-col overflow-hidden rounded-card border border-line bg-surface text-left transition-[border-color,transform,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-line-strong hover:bg-surface focus-visible:border-clay focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-clay/30"
-    :class="compared && 'border-clay ring-2 ring-clay/15'"
-    :aria-label="t('site.sqOpenDetail', { model: model.model })"
-    @click="onCardClick"
-    @keydown="onCardKeydown"
+    class="relative flex min-w-0 flex-col rounded-card border bg-surface text-left transition-colors duration-150 ease-out hover:border-clay/60 focus-within:border-clay"
+    :class="compared ? 'border-clay ring-2 ring-clay/15' : 'border-line'"
   >
-    <div class="p-5 pb-4">
+    <div class="p-4 pb-3">
       <div class="flex items-start gap-3">
         <div class="flex min-w-0 flex-1 items-start gap-3">
-          <span class="transition-transform duration-150 ease-out group-hover:scale-105">
+          <span class="shrink-0">
             <SiteVendorMark :name="model.vendor_name" :slug="model.vendor_slug" size="md" />
           </span>
           <span class="min-w-0">
-            <span class="block truncate font-mono text-[15px] font-semibold text-ink">{{ model.model }}</span>
+            <button
+              type="button"
+              class="block max-w-full cursor-pointer text-left text-[15px] font-semibold text-ink after:absolute after:inset-0 after:rounded-card hover:text-clay"
+              :aria-label="t('site.sqOpenDetail', { model: model.model })"
+              :title="model.model"
+              @click="selectModel"
+            ><span class="line-clamp-2 [overflow-wrap:anywhere]">{{ model.model }}</span></button>
             <span class="mt-0.5 block truncate text-2xs text-faint">{{ model.vendor_name }}</span>
           </span>
         </div>
 
-        <div class="flex shrink-0 items-center gap-1.5">
-          <UiBadge v-if="displayGroup" tone="warn" class="numeric">{{ formatRatio(displayGroup.multiplier) }}</UiBadge>
+        <div class="relative flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            class="inline-flex size-7 items-center justify-center rounded-control text-faint transition-colors hover:bg-sunken hover:text-ink"
+            class="inline-flex size-9 items-center justify-center rounded-control text-faint transition-colors hover:bg-sunken hover:text-ink"
             :aria-label="copied ? t('common.copied') : t('site.sqCopyModel')"
             :title="copied ? t('common.copied') : t('site.sqCopyModel')"
             @click.stop="copyModel"
@@ -90,7 +77,7 @@ function copyModel() {
           <button
             v-if="compareMode"
             type="button"
-            class="inline-flex size-7 items-center justify-center rounded-control border transition-colors"
+            class="inline-flex size-9 items-center justify-center rounded-control border transition-colors"
             :class="compared ? 'border-clay bg-clay-soft text-clay' : 'border-line text-faint hover:border-faint hover:text-ink'"
             :aria-label="t('site.sqCompareModel', { model: model.model })"
             :aria-pressed="compared"
@@ -102,57 +89,34 @@ function copyModel() {
         </div>
       </div>
 
-      <p class="mt-4 min-h-10 line-clamp-2 text-[12px] leading-relaxed text-muted">
-        {{ model.description || t('site.sqDescriptionUnavailable') }}
-      </p>
-    </div>
-
-    <div class="mx-5 rounded-control bg-sunken px-3.5 py-3.5">
-      <div class="grid grid-cols-2 gap-x-4 gap-y-3">
-        <div>
-          <p class="text-2xs text-faint">{{ t('site.sqCardInputType') }}</p>
-          <div v-if="model.input_modalities?.length" class="mt-1 flex flex-wrap gap-x-2 gap-y-1">
-            <span v-for="modality in model.input_modalities" :key="modality" class="text-[11px] text-ink">{{ modality }}</span>
-          </div>
-          <p v-else class="mt-1 flex items-center gap-1.5 text-[12px] text-ink">
-            <FileText class="size-3.5 text-faint" />
-            {{ t('site.sqUnavailable') }}
-          </p>
-        </div>
-        <div>
-          <p class="text-2xs text-faint">{{ t('site.sqCardOutputType') }}</p>
-          <div v-if="model.output_modalities?.length" class="mt-1 flex flex-wrap gap-x-2 gap-y-1">
-            <span v-for="modality in model.output_modalities" :key="modality" class="text-[11px] text-ink">{{ modality }}</span>
-          </div>
-          <p v-else class="mt-1 flex items-center gap-1.5 text-[12px] text-ink">
-            <FileText class="size-3.5 text-faint" />
-            {{ t('site.sqUnavailable') }}
-          </p>
-        </div>
-        <div>
-          <p class="text-2xs text-faint">{{ t('site.sqCardContext') }}</p>
-          <p class="numeric mt-1 text-[12px] text-ink">{{ formatContextWindow(model.context_window) }}</p>
-        </div>
-        <div>
-          <p class="text-2xs text-faint">{{ t('site.sqCardAvailability') }}</p>
-          <p class="numeric mt-1 text-[12px] text-ink">{{ performance.success_rate == null ? t('site.sqUnavailable') : formatSuccessRate(performance.success_rate) }}</p>
-        </div>
+      <p v-if="model.description" class="mt-3 line-clamp-2 text-[13px] leading-5 text-muted [overflow-wrap:anywhere]">{{ model.description }}</p>
+      <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+        <span v-if="model.context_window">{{ t('site.sqCardContext') }} <span class="numeric text-ink">{{ formatContextWindow(model.context_window) }}</span></span>
+        <span>{{ t('site.sqCardAvailability') }} <span class="numeric text-ink">{{ performance.success_rate == null ? t('site.sqUnavailable') : formatSuccessRate(performance.success_rate) }}</span></span>
       </div>
-
-      <div class="mt-3 border-t border-line pt-3">
-        <div class="grid grid-cols-3 gap-2">
-          <div v-for="price in prices" :key="price.key" class="min-w-0">
-            <p class="truncate text-2xs text-faint">{{ t(price.key) }}</p>
-            <p class="numeric mt-1 truncate text-[12px] text-ink">{{ price.value }}</p>
-          </div>
-        </div>
+      <div v-if="model.input_modalities?.length || model.output_modalities?.length" class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+        <span>{{ t('site.sqCardInputType') }} {{ model.input_modalities?.join(', ') || t('site.sqUnavailable') }}</span>
+        <span>{{ t('site.sqCardOutputType') }} {{ model.output_modalities?.join(', ') || t('site.sqUnavailable') }}</span>
       </div>
     </div>
+    <div class="mx-4 mt-auto rounded-control bg-sunken/65 px-3 py-2.5">
+      <div class="mb-2 flex items-center gap-2 border-b border-line pb-2 text-xs text-muted">
+        <span class="truncate">{{ displayGroup?.display_name || displayGroup?.name || t('common.none') }}</span>
+        <span v-if="displayGroup" class="numeric text-clay">{{ formatRatio(displayGroup.multiplier) }}</span>
+        <span class="ml-auto shrink-0">{{ t('site.sqGroupCount', { count: model.groups.length }) }}</span>
+      </div>
+      <dl class="grid grid-cols-3 gap-2">
+        <div v-for="price in prices" :key="price.key" class="min-w-0">
+          <dt class="text-xs text-muted">{{ t(price.key) }}</dt>
+          <dd class="numeric mt-1 text-xs font-medium text-ink [overflow-wrap:anywhere]">{{ price.value }}</dd>
+        </div>
+      </dl>
+    </div>
 
-    <div class="mt-3 grid grid-cols-3 gap-2 px-5 text-2xs text-faint" :aria-label="t('site.sqDetailPerfTitle')">
+    <div class="mt-3 grid grid-cols-3 gap-2 px-4 text-xs text-faint" :aria-label="t('site.sqDetailPerfTitle')">
       <div class="min-w-0">
         <p class="truncate">{{ t('site.sqCardRequests') }}</p>
-        <p class="numeric mt-1 truncate text-muted"><Gauge class="mr-0.5 inline size-3" />{{ performance.requests == null ? t('site.sqUnavailable') : performance.requests }}</p>
+        <p class="numeric mt-1 truncate text-muted"><Gauge class="mr-0.5 inline size-3" />{{ performance.requests == null ? t('site.sqUnavailable') : formatNumber(performance.requests) }}</p>
       </div>
       <div class="min-w-0">
         <p class="truncate">{{ t('site.sqCardLatency') }}</p>
@@ -166,31 +130,26 @@ function copyModel() {
 
     <button
       type="button"
-      class="mx-5 mt-3 w-fit rounded-sm text-2xs font-medium text-clay transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay"
+      class="relative mx-4 my-1.5 min-h-9 w-fit rounded-control text-xs font-medium text-clay transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay"
       @click.stop="selectModel"
       @keydown.stop
     >{{ t('site.sqViewPerformance') }}</button>
 
-    <footer class="mt-auto flex items-center justify-between gap-2 px-5 py-4">
-      <span class="truncate text-2xs text-faint">
-        {{ displayGroup?.name ?? t('common.none') }} · {{ t('site.sqGroupCount', { count: model.groups.length }) }}
-      </span>
-      <div class="flex shrink-0 items-center gap-1.5">
+    <footer class="relative grid grid-cols-2 gap-2 border-t border-line px-4 py-3 text-center">
         <NuxtLink
           :to="{ path: '/auth', query: { mode: 'register', model: model.model } }"
-          class="rounded-control border border-line-strong px-2.5 py-1.5 text-[12px] text-muted transition-colors hover:bg-sunken hover:text-ink"
+          class="rounded-control border border-line-strong px-2.5 py-2 text-[13px] text-muted transition-colors hover:bg-sunken hover:text-ink"
           :aria-label="t('site.sqApiCallModel', { model: model.model })"
           @click.stop
           @keydown.stop
         >{{ t('site.sqApiCall') }}</NuxtLink>
         <NuxtLink
           :to="{ path: '/auth', query: { mode: 'register', model: model.model } }"
-          class="rounded-control bg-ink px-2.5 py-1.5 text-[12px] text-paper transition-colors hover:opacity-80"
+          class="rounded-control bg-clay-soft px-2.5 py-2 text-[13px] text-clay transition-colors hover:opacity-80"
           :aria-label="t('site.sqChatModel', { model: model.model })"
           @click.stop
           @keydown.stop
         >{{ t('site.sqChat') }}</NuxtLink>
-      </div>
     </footer>
   </article>
 </template>

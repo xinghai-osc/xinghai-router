@@ -10,11 +10,11 @@ defineProps<{
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-col items-center justify-center gap-4 px-4 py-12 text-center sm:px-6 sm:py-16">
-    <div class="flex size-12 shrink-0 items-center justify-center rounded-card border border-line bg-sunken text-muted" aria-hidden="true">
+  <div class="flex min-w-0 flex-col items-center justify-center gap-3 px-4 py-9 text-center sm:px-6 sm:py-12">
+    <div class="flex size-11 shrink-0 items-center justify-center rounded-card border border-line bg-sunken/60 text-muted" aria-hidden="true">
       <component :is="icon ?? Inbox" class="size-5" />
     </div>
-    <div class="w-full max-w-sm space-y-1.5 break-words">
+    <div class="w-full max-w-sm space-y-1 wrap-anywhere">
       <p class="text-sm leading-6 font-semibold text-ink">{{ title }}</p>
       <p v-if="description" class="text-[13px] leading-6 text-muted">{{ description }}</p>
     </div>

@@ -1,4 +1,12 @@
 export default {
+  required: '必填',
+  scrollTable: '横向滚动查看更多列',
+  scrollLeft: '向左滚动',
+  scrollRight: '向右滚动',
+  backToTop: '返回顶部',
+  pageNotFound: '页面不存在',
+  pageNotFoundHint: '请检查地址，或从首页重新进入。',
+  pageFailedHint: '页面暂时无法加载，请稍后重试。',
   brand: '星海 Router',
   tagline: '统一大模型网关',
 

@@ -1,4 +1,5 @@
 export default {
+  redeemCode: '兑换码',
   minimaxHelpTitle: 'MiniMax M Plan · H3 视频生成',
   minimaxHelpIntro: '使用星海 Router API 密钥调用 MiniMax 原生视频接口。M Plan Explore、Build 档位可用 H3，具体可用模型以渠道配置和订阅权益为准。示例使用第一个网关地址，并将 /v1 替换为 /v2。',
   minimaxHelpAdmin: '渠道管理员请选择 MiniMax M Plan，填写 M Plan 订阅 Key，接口地址为 https://api.minimax.cn（不含 /v1），路径留空，并添加 MiniMax-H3 模型。可单独配置账户 Cookie 和 Group ID 查询积分。',
@@ -122,6 +123,8 @@ export default {
   apiEndpoint: 'API 地址',
 
   // ---- 总览 ----
+  keySearch: '按名称、前缀、分组或模型搜索',
+  matchesOnPage: '本页匹配 {count} 条',
   commandSearch: '搜索控制台',
   commandSearchDescription: '快速找到工作空间中的页面。',
   commandSearchPlaceholder: '搜索页面与设置…',
@@ -133,7 +136,7 @@ export default {
   overviewWelcomeFallback: '欢迎回来',
   overviewDescription: '查看账户资金与调用趋势，在这里管理你的 API 使用。',
   overviewWallet: '我的钱包',
-  overviewFundsTitle: '账户资金',
+  overviewFundsTitle: '个人账户资金',
   overviewUsageTitle: '本月用量',
   overviewStats: '工作空间调用概览',
   overviewRequestsHint: '本月累计请求次数',
@@ -277,6 +280,8 @@ export default {
   completionTokens: '输出',
   totalTokens: '合计',
   requestId: '请求 ID',
+  requestPath: '请求路径',
+  upstreamPathLabel: '转发路径',
   keyUsed: '密钥',
   subscriptionCovered: '使用订阅',
   duration: '总耗时',

@@ -45,6 +45,7 @@ const resultText = computed(() => {
 })
 
 async function submit() {
+  if (busy.value) return
   const value = code.value.trim()
   if (!value) {
     formError.value = t('site.redeemCodeRequired')
@@ -71,17 +72,16 @@ async function submit() {
 
 <template>
   <div>
-    <section class="shell pt-16 pb-10 md:pt-20">
-      <div class="max-w-2xl space-y-3">
-        <p class="text-2xs font-medium tracking-wide text-clay uppercase">{{ t('site.redeemEyebrow') }}</p>
-        <h1 class="display text-4xl text-ink md:text-5xl">{{ t('site.redeemTitle') }}</h1>
-        <p class="text-muted">{{ t('site.redeemLead') }}</p>
+    <section class="shell pt-9 pb-6 text-center md:pt-12 md:pb-8">
+      <div class="mx-auto max-w-2xl space-y-2">
+        <h1 class="display text-3xl text-ink md:text-4xl">{{ t('site.redeemTitle') }}</h1>
+        <p class="text-sm leading-6 text-muted">{{ t('site.redeemLead') }}</p>
       </div>
     </section>
 
     <section class="shell pb-24">
-      <div class="mx-auto w-full max-w-xl space-y-5">
-        <div class="aspect-[4/3] overflow-hidden rounded-card border border-line bg-surface">
+      <div class="mx-auto grid w-full max-w-4xl items-center gap-6 md:grid-cols-2 md:gap-10">
+        <div class="order-last mx-auto aspect-[4/3] w-full max-w-md overflow-hidden md:order-first rounded-card border border-line bg-surface">
           <picture>
             <source srcset="/card.webp" type="image/webp">
             <img
@@ -110,7 +110,7 @@ async function submit() {
               <h2 class="text-base font-semibold text-ink">{{ t('site.redeemSignInTitle') }}</h2>
               <p class="text-sm text-muted">{{ t('site.redeemSignInBody') }}</p>
             </div>
-            <p v-if="code" class="rounded-control bg-sunken px-3 py-1.5 font-mono text-[13px] text-ink">{{ code }}</p>
+            <p v-if="code" class="max-w-full rounded-control bg-sunken px-3 break-all py-1.5 font-mono text-[13px] text-ink">{{ code }}</p>
             <UiButton :to="signInTarget" size="lg">
               <LogIn class="size-4" />
               {{ t('site.redeemSignInCta') }}

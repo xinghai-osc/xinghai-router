@@ -63,7 +63,8 @@ export function useI18n() {
 
   function initializeLocale() {
     if (!import.meta.client) return
-    const stored = localStorage.getItem(LOCALE_STORAGE_KEY)
+    let stored: string | null = null
+    try { stored = localStorage.getItem(LOCALE_STORAGE_KEY) } catch { stored = null }
     const saved = LOCALES.find(item => item.value === stored)
     if (saved) {
       setLocale(saved.value)

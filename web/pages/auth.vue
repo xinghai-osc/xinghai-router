@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ArrowLeft, Github, LockKeyhole, Mail, UserRound } from 'lucide-vue-next'
 import { endpoints, ApiError } from '~/src/api'
 import { GEETEST_CANCELLED } from '~/composables/useGeetest'
 import { CORPTCHA_CANCELLED, CORPTCHA_UNAVAILABLE } from '~/composables/useCorptcha'
@@ -30,9 +31,14 @@ const { prepare: prepareRiskContext } = useRiskContext()
 const { challenge: geetestChallenge } = useGeetest()
 const { challenge: corptchaChallenge } = useCorptcha()
 
-const mode = ref(route.query.mode === 'register' ? 'register' : route.query.mode === 'reset' ? 'reset' : 'signin')
+const routeMode = computed(() => route.query.mode === 'register' ? 'register' : route.query.mode === 'reset' ? 'reset' : 'signin')
+const mode = ref<string>(routeMode.value)
+watch(routeMode, next => { mode.value = next })
 const form = reactive({ name: '', email: '', password: '', code: '', invitationCode: typeof route.query.invite === 'string' ? route.query.invite : '' })
 const formError = ref('')
+const invalidField = ref('')
+const fieldMessage = ref('')
+const oauthPending = ref('')
 const busy = ref(false)
 const sending = ref(false)
 const cooldown = ref(0)
@@ -71,9 +77,14 @@ usePageSeo({
 })
 
 watch(mode, (next) => {
+  if (routeMode.value !== next && route.path === '/auth') {
+    void router.replace({ query: { ...route.query, mode: next === 'signin' ? undefined : next } })
+  }
   formError.value = ''
   resetSent.value = false
-  router.replace({ query: { ...route.query, mode: next === 'register' ? 'register' : next === 'reset' ? 'reset' : undefined } })
+  invalidField.value = ''
+  form.password = ''
+  form.code = ''
 })
 
 function stopCooldown() {
@@ -111,12 +122,26 @@ function consoleTarget() {
   }
 }
 
-function validate(): string {
-  if (isRegister.value && !form.name.trim()) return t('auth.nameRequired')
-  if (form.password.length < 8) return t('auth.passwordTooShort')
-  if (form.password.length > 72) return t('auth.passwordTooLong')
-  if (isRegister.value && emailCodeEnabled.value && !form.code.trim()) return t('auth.codeRequired')
-  return ''
+function showError(field: string, key: string) {
+  invalidField.value = field
+  fieldMessage.value = t(key)
+  void nextTick(() => document.getElementById(`auth-${field}`)?.focus())
+  return false
+}
+
+function validateEmail() {
+  const field = isReset.value ? 'reset-email' : 'email'
+  return /^[^\s@]+@[^\s@]+$/.test(form.email.trim()) || showError(field, 'auth.emailInvalid')
+}
+
+function validate() {
+  if (isRegister.value && !form.name.trim()) return showError('name', 'auth.nameRequired')
+  if (isRegister.value && !validateEmail()) return false
+  if (!form.email.trim()) return showError('email', 'auth.identityRequired')
+  if (form.password.length < 8) return showError('password', 'auth.passwordTooShort')
+  if (form.password.length > 72) return showError('password', 'auth.passwordTooLong')
+  if (isRegister.value && emailCodeEnabled.value && !form.code.trim()) return showError('code', 'auth.codeRequired')
+  return true
 }
 
 /**
@@ -148,8 +173,10 @@ function describe(cause: unknown): string {
 }
 
 async function sendCode() {
-  if (sending.value || cooldown.value > 0) return
+  if (sending.value || busy.value || cooldown.value > 0) return
+  invalidField.value = ''
   formError.value = ''
+  if (!validateEmail()) return
   const email = form.email.trim()
   sending.value = true
   try {
@@ -172,10 +199,8 @@ async function submitReset() {
   if (busy.value || resetSent.value) return
   formError.value = ''
   const email = form.email.trim()
-  if (!email) {
-    formError.value = t('auth.emailInvalid')
-    return
-  }
+  invalidField.value = ''
+  if (!validateEmail()) return
   busy.value = true
   try {
     let captcha: Record<string, string> | null = null
@@ -195,6 +220,7 @@ async function submitReset() {
 async function startOAuth(provider: string) {
   if (busy.value || !import.meta.client) return
   busy.value = true
+  oauthPending.value = provider
   formError.value = ''
   try {
     const contextId = await prepareRiskContext('oauth')
@@ -202,27 +228,26 @@ async function startOAuth(provider: string) {
     window.location.assign(`/api/auth/oauth/${encodeURIComponent(provider)}${query}`)
   } catch (cause) {
     formError.value = describe(cause)
+    oauthPending.value = ''
     busy.value = false
   }
 }
 
 async function submit() {
-  if (busy.value) return
+  if (busy.value || sending.value) return
   formError.value = ''
-  const invalid = validate()
-  if (invalid) {
-    formError.value = invalid
-    return
-  }
+  invalidField.value = ''
+  if (!validate()) return
+  const registering = isRegister.value
   busy.value = true
   try {
     let captcha: Record<string, string> | null = null
     if (captchaOnSubmit.value) {
-      captcha = await runCaptcha(isRegister.value ? 'register' : 'login')
+      captcha = await runCaptcha(registering ? 'register' : 'login')
       if (!captcha) return
     }
     const email = form.email.trim()
-    if (isRegister.value) {
+    if (registering) {
       const risk_context_id = await prepareRiskContext('register')
       await endpoints.register({ name: form.name.trim(), email, password: form.password, code: form.code.trim(), invitation_code: form.invitationCode.trim(), risk_context_id, ...captcha })
     } else {
@@ -230,7 +255,7 @@ async function submit() {
     }
     form.password = ''
     await signIn()
-    toast.success(isRegister.value ? t('auth.signUpSuccess') : t('auth.signInSuccess'))
+    toast.success(registering ? t('auth.signUpSuccess') : t('auth.signInSuccess'))
     await navigateTo(consoleTarget())
   } catch (cause) {
     formError.value = describe(cause)
@@ -242,164 +267,98 @@ async function submit() {
 
 <template>
   <NuxtPage v-if="route.path !== '/auth'" />
-  <div v-else class="shell flex min-h-[calc(100dvh-9rem)] items-center justify-center py-16 md:py-20">
-    <div class="w-full max-w-[26rem]">
-      <div class="flex flex-col items-center gap-5 text-center">
-        <SiteLogo :name="settings.name" :icon-url="settings.icon_url" />
-        <div class="space-y-2">
-          <h1 class="display text-3xl text-ink md:text-4xl">{{ title }}</h1>
-          <p class="text-sm text-muted">{{ lead }}</p>
-        </div>
+  <AuthPanel v-else :title="title" :lead="lead" :mode="mode">
+    <UiTabs v-if="!isReset" v-model="mode" stretch :items="tabs" :disabled="busy || sending" class="mb-5" />
+    <form v-if="!isReset" :key="mode" class="space-y-4" novalidate @submit.prevent="submit" @input="invalidField = ''">
+      <UiField v-if="isRegister" :label="t('auth.displayName')" for="auth-name" :error="invalidField === 'name' ? fieldMessage : ''" required>
+        <UiInput id="auth-name" v-model="form.name" autocomplete="nickname" :placeholder="t('auth.displayNamePlaceholder')">
+          <template #leading><UserRound class="size-4" aria-hidden="true" /></template>
+        </UiInput>
+      </UiField>
+
+      <UiField :label="isRegister ? t('auth.email') : t('auth.emailOrUsername')" for="auth-email" :error="invalidField === 'email' ? fieldMessage : ''" required>
+        <UiInput
+          id="auth-email"
+          v-model="form.email"
+          :type="isRegister ? 'email' : 'text'"
+          :autocomplete="isRegister ? 'email' : 'username'"
+          :placeholder="isRegister ? t('auth.emailPlaceholder') : t('auth.emailOrUsernamePlaceholder')"
+          autocapitalize="none"
+          :spellcheck="false"
+        >
+          <template #leading><Mail class="size-4" aria-hidden="true" /></template>
+        </UiInput>
+      </UiField>
+
+      <UiField
+        :label="t('auth.password')"
+        for="auth-password"
+        :hint="isRegister ? t('auth.passwordHint') : undefined"
+        :error="invalidField === 'password' ? fieldMessage : ''"
+        required
+      >
+        <UiInput id="auth-password" v-model="form.password" type="password" revealable :autocomplete="isRegister ? 'new-password' : 'current-password'">
+          <template #leading><LockKeyhole class="size-4" aria-hidden="true" /></template>
+        </UiInput>
+      </UiField>
+
+      <div v-if="!isRegister && emailCodeEnabled" class="-mt-2 flex justify-end">
+        <button type="button" class="min-h-8 text-[13px] text-clay underline-offset-4 hover:underline" :disabled="busy" @click="mode = 'reset'">
+          {{ t('auth.forgotPassword') }}
+        </button>
       </div>
 
-      <UiCard flush class="mt-8">
-        <UiTabs v-model="mode" :items="tabs">
-          <form v-if="!isReset" class="space-y-4 px-5 py-5" novalidate @submit.prevent="submit">
-            <UiField v-if="isRegister" :label="t('auth.displayName')" for="auth-name" required>
-              <UiInput
-                id="auth-name"
-                v-model="form.name"
-                autocomplete="nickname"
-                :placeholder="t('auth.displayNamePlaceholder')"
-              />
-            </UiField>
+      <UiField v-if="isRegister && emailCodeEnabled" :label="t('auth.emailCode')" for="auth-code" :error="invalidField === 'code' ? fieldMessage : ''" required>
+        <div class="flex flex-wrap items-center gap-2">
+          <UiInput id="auth-code" v-model="form.code" class="flex-1 basis-32" inputmode="numeric" autocomplete="one-time-code" :placeholder="t('auth.emailCodePlaceholder')" />
+          <UiButton variant="secondary" :loading="sending" :disabled="busy || cooldown > 0" @click="sendCode">
+            {{ cooldown > 0 ? t('auth.resendIn', { seconds: cooldown }) : t('auth.sendCode') }}
+          </UiButton>
+        </div>
+      </UiField>
 
-            <UiField v-if="isRegister && settings.invitations_enabled" :label="t('auth.invitationCode')" for="auth-invitation" :hint="t('auth.invitationCodeHint')">
-              <UiInput
-                id="auth-invitation"
-                v-model="form.invitationCode"
-                autocomplete="off"
-                mono
-                :placeholder="t('auth.invitationCodePlaceholder')"
-              />
-            </UiField>
+      <UiField v-if="isRegister && settings.invitations_enabled" :label="t('auth.invitationCode')" for="auth-invitation" :hint="t('auth.invitationCodeHint')">
+        <UiInput id="auth-invitation" v-model="form.invitationCode" autocomplete="off" mono :placeholder="t('auth.invitationCodePlaceholder')" />
+      </UiField>
 
-            <UiField :label="isRegister ? t('auth.email') : t('auth.emailOrUsername')" for="auth-email" required>
-              <UiInput
-                id="auth-email"
-                v-model="form.email"
-                type="text"
-                autocomplete="email"
-                :placeholder="isRegister ? t('auth.emailPlaceholder') : t('auth.emailOrUsernamePlaceholder')"
-              />
-            </UiField>
+      <UiAlert v-if="formError" tone="danger" dismissible @dismiss="formError = ''">{{ formError }}</UiAlert>
 
-            <UiField
-              :label="t('auth.password')"
-              for="auth-password"
-              :hint="isRegister ? t('auth.passwordHint') : undefined"
-              required
-            >
-              <UiInput
-                id="auth-password"
-                v-model="form.password"
-                type="password"
-                :autocomplete="isRegister ? 'new-password' : 'current-password'"
-              />
-            </UiField>
-
-            <div v-if="!isRegister && emailCodeEnabled" class="-mt-2 flex justify-end">
-              <button
-                type="button"
-                class="text-xs text-muted transition-colors duration-150 hover:text-clay"
-                @click="mode = 'reset'"
-              >
-                {{ t('auth.forgotPassword') }}
-              </button>
-            </div>
-
-            <UiField v-if="isRegister && emailCodeEnabled" :label="t('auth.emailCode')" for="auth-code" required>
-              <div class="flex items-center gap-2">
-                <UiInput
-                  id="auth-code"
-                  v-model="form.code"
-                  class="flex-1"
-                  autocomplete="one-time-code"
-                  :placeholder="t('auth.emailCodePlaceholder')"
-                />
-                <UiButton
-                  variant="secondary"
-                  :loading="sending"
-                  :disabled="cooldown > 0"
-                  @click="sendCode"
-                >
-                  {{ cooldown > 0 ? t('auth.resendIn', { seconds: cooldown }) : t('auth.sendCode') }}
-                </UiButton>
-              </div>
-            </UiField>
-
-            <UiAlert v-if="formError" tone="danger" dismissible @dismiss="formError = ''">
-              {{ formError }}
-            </UiAlert>
-
-            <p v-if="settings.risk_probe?.enabled && (isRegister || settings.oauth_providers?.length)" class="text-xs leading-relaxed text-muted">
-              {{ t('auth.riskProbeNotice') }}
-              <NuxtLink to="/privacy#collected" class="text-clay underline-offset-4 hover:underline">{{ t('site.riskProbePrivacyLink') }}</NuxtLink>
-            </p>
-
-            <UiButton type="submit" size="lg" block :loading="busy">
-              {{ isRegister ? t('common.signUp') : t('common.signIn') }}
-            </UiButton>
-
-            <div v-if="!isRegister && settings.oauth_providers?.length" class="relative my-2">
-              <div class="absolute inset-0 flex items-center">
-                <span class="w-full border-t border-line" />
-              </div>
-              <div class="relative flex justify-center text-xs">
-                <span class="bg-surface px-2 text-muted">{{ t('auth.orContinueWith') }}</span>
-              </div>
-            </div>
-
-            <div v-if="!isRegister" class="flex flex-col gap-2">
-              <UiButton
-                v-for="p in settings.oauth_providers || []"
-                :key="p"
-                variant="secondary"
-                block
-                :loading="busy"
-                @click="startOAuth(p)"
-              >
-                <img v-if="p === 'github'" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22%23181717%22%20d%3D%22M12%200C5.37%200%200%205.37%200%2012c0%205.31%203.435%209.795%208.205%2011.385.6.105.825-.255.825-.57%200-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015%201.62.87%201.845%201.23%201.08%201.815%202.805%201.305%203.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925%200-1.305.465-2.385%201.23-3.225-.12-.3-.54-1.53.12-3.18%200%200%201.005-.315%203.3%201.23.96-.27%201.98-.405%203-.405s2.04.135%203%20.405c2.295-1.56%203.3-1.23%203.3-1.23.66%201.65.24%202.88.12%203.18.765.84%201.23%201.905%201.23%203.225%200%204.605-2.805%205.625-5.475%205.925.435.375.81%201.095.81%202.22%200%201.605-.015%202.895-.015%203.3%200%20.315.225.69.825.57A12.02%2012.02%200%200%200%2024%2012c0-6.63-5.37-12-12-12z%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E" alt="GitHub" class="size-4">
-                <span>{{ t('auth.oauthContinue', { provider: p === 'github' ? 'GitHub' : p }) }}</span>
-              </UiButton>
-            </div>
-          </form>
-
-          <form v-else class="space-y-4 px-5 py-5" novalidate @submit.prevent="submitReset">
-            <UiField :label="t('auth.email')" for="auth-reset-email" required>
-              <UiInput
-                id="auth-reset-email"
-                v-model="form.email"
-                type="text"
-                autocomplete="email"
-                :placeholder="t('auth.emailPlaceholder')"
-              />
-            </UiField>
-
-            <UiAlert v-if="formError" tone="danger" dismissible @dismiss="formError = ''">
-              {{ formError }}
-            </UiAlert>
-
-            <UiAlert v-if="resetSent" tone="success" dismissible @dismiss="resetSent = false">
-              {{ t('auth.resetSent') }}
-            </UiAlert>
-
-            <UiButton type="submit" size="lg" block :loading="busy" :disabled="resetSent">
-              {{ t('auth.sendResetLink') }}
-            </UiButton>
-          </form>
-        </UiTabs>
-      </UiCard>
-
-      <p class="mt-6 text-center text-[13px] text-muted">
-        <button
-          type="button"
-          class="text-clay underline-offset-4 transition-opacity duration-150 hover:underline"
-          @click="mode = isReset ? 'signin' : isRegister ? 'signin' : 'register'"
-        >
-          {{ isReset ? t('auth.resetBackToSignIn') : isRegister ? t('auth.toSignIn') : t('auth.toSignUp') }}
-        </button>
+      <p v-if="settings.risk_probe?.enabled && (isRegister || settings.oauth_providers?.length)" class="text-xs leading-relaxed text-muted">
+        {{ t('auth.riskProbeNotice') }}
+        <NuxtLink to="/privacy#collected" class="text-clay underline-offset-4 hover:underline">{{ t('site.riskProbePrivacyLink') }}</NuxtLink>
       </p>
-    </div>
-  </div>
+
+      <UiButton type="submit" size="lg" block :loading="busy && !oauthPending" :disabled="busy || sending">
+        {{ isRegister ? t('common.signUp') : t('common.signIn') }}
+      </UiButton>
+
+      <template v-if="!isRegister && settings.oauth_providers?.length">
+        <div class="flex items-center gap-3 text-xs text-muted">
+          <span class="h-px flex-1 bg-line" />{{ t('auth.orContinueWith') }}<span class="h-px flex-1 bg-line" />
+        </div>
+        <div class="grid gap-2">
+          <UiButton v-for="provider in settings.oauth_providers" :key="provider" variant="secondary" block :disabled="busy" :loading="oauthPending === provider" @click="startOAuth(provider)">
+            <Github v-if="provider === 'github'" class="size-4" aria-hidden="true" />
+            {{ t('auth.oauthContinue', { provider: provider === 'github' ? 'GitHub' : provider }) }}
+          </UiButton>
+        </div>
+      </template>
+    </form>
+
+    <form v-else class="space-y-4" novalidate @submit.prevent="submitReset" @input="invalidField = ''; resetSent = false">
+      <UiField :label="t('auth.email')" for="auth-reset-email" :error="invalidField === 'reset-email' ? fieldMessage : ''" required>
+        <UiInput id="auth-reset-email" v-model="form.email" type="email" autocomplete="email" :placeholder="t('auth.emailPlaceholder')">
+          <template #leading><Mail class="size-4" aria-hidden="true" /></template>
+        </UiInput>
+      </UiField>
+      <UiAlert v-if="formError" tone="danger" dismissible @dismiss="formError = ''">{{ formError }}</UiAlert>
+      <UiAlert v-if="resetSent" tone="success" dismissible @dismiss="resetSent = false">{{ t('auth.resetSent') }}</UiAlert>
+      <UiButton type="submit" size="lg" block :loading="busy" :disabled="resetSent">{{ t('auth.sendResetLink') }}</UiButton>
+    </form>
+    <template v-if="isReset" #footer>
+      <button type="button" class="inline-flex min-h-9 items-center gap-2 text-clay underline-offset-4 hover:underline" :disabled="busy" @click="mode = 'signin'">
+        <ArrowLeft class="size-4" aria-hidden="true" />{{ t('auth.resetBackToSignIn') }}
+      </button>
+    </template>
+  </AuthPanel>
 </template>

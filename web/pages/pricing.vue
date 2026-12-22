@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Search, SearchX } from 'lucide-vue-next'
+import { ArrowDown, Search, SearchX } from 'lucide-vue-next'
 import { filterAndSort, FILTER_ALL, PAGE_SIZE, type SquareModel, type TokenUnit } from '~/src/marketplace'
 
 const { t } = useI18n()
@@ -60,11 +60,13 @@ onMounted(() => {
 
 <template>
   <div>
-    <section class="shell pt-16 pb-14 md:pt-20">
-      <div class="max-w-2xl space-y-3">
-        <p class="text-2xs font-medium tracking-wide text-clay uppercase">{{ t('site.pricingEyebrow') }}</p>
-        <h1 class="display text-4xl text-ink md:text-5xl">{{ t('site.pricingTitle') }}</h1>
-        <p class="text-muted">{{ t('site.pricingLead') }}</p>
+    <section class="shell pt-9 pb-10 md:pt-12 md:pb-12">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div class="max-w-2xl space-y-2">
+          <h1 class="display text-3xl text-ink md:text-4xl">{{ t('site.pricingTitle') }}</h1>
+          <p class="text-sm leading-6 text-muted">{{ t('site.pricingLead') }}</p>
+        </div>
+        <UiButton href="#model-prices" variant="secondary">{{ t('site.pgTableEyebrow') }}<ArrowDown class="size-4" aria-hidden="true" /></UiButton>
       </div>
 
       <UiAlert v-if="plansError" tone="danger" :title="t('common.loadFailed')" class="mt-10">
@@ -74,19 +76,19 @@ onMounted(() => {
         </UiButton>
       </UiAlert>
 
-      <div v-else class="mt-12">
+      <div v-else class="mt-8">
         <SitePlanCards :products="products" :loading="plansLoading || !plansLoaded" />
       </div>
     </section>
 
     <section class="border-y border-line bg-sunken/50">
-      <div class="shell py-16 md:py-20">
+      <div class="shell py-8 md:py-10">
         <h2 class="text-[15px] font-semibold text-ink">{{ t('site.pgNoteTitle') }}</h2>
-        <ul class="mt-5 grid gap-4 md:grid-cols-2">
+        <ul class="mt-4 grid gap-4 md:grid-cols-2">
           <li
             v-for="(note, index) in notes"
             :key="note"
-            class="flex gap-3 rounded-card border border-line bg-surface px-5 py-4"
+            class="flex gap-3 pr-4"
           >
             <span class="numeric text-2xs text-clay">{{ String(index + 1).padStart(2, '0') }}</span>
             <p class="text-[13px] leading-relaxed text-muted">{{ t(note) }}</p>
@@ -95,14 +97,13 @@ onMounted(() => {
       </div>
     </section>
 
-    <section class="shell py-20 md:py-24">
-      <div class="max-w-2xl space-y-3">
-        <p class="text-2xs font-medium tracking-wide text-clay uppercase">{{ t('site.pgTableEyebrow') }}</p>
-        <h2 class="display text-4xl text-ink md:text-5xl">{{ t('site.pgTableTitle') }}</h2>
-        <p class="text-muted">{{ t('site.pgTableLead') }}</p>
+    <section id="model-prices" class="shell scroll-mt-20 pt-10 md:pt-12">
+      <div class="max-w-2xl space-y-2">
+        <h2 class="display text-3xl text-ink md:text-4xl">{{ t('site.pgTableTitle') }}</h2>
+        <p class="text-sm leading-6 text-muted">{{ t('site.pgTableLead') }}</p>
       </div>
 
-      <div class="mt-10 flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div class="sm:max-w-xs sm:flex-1">
           <label for="pg-search" class="sr-only">{{ t('site.pgSearchPlaceholder') }}</label>
           <UiInput id="pg-search" v-model="search" :placeholder="t('site.pgSearchPlaceholder')">
@@ -113,13 +114,13 @@ onMounted(() => {
         </div>
 
         <div class="flex items-center gap-2 sm:ml-auto">
-          <div class="w-40">
+          <div class="min-w-0 flex-1 sm:w-44">
             <label for="pg-group" class="sr-only">{{ t('site.sqGroupLabel') }}</label>
             <UiSelect id="pg-group" v-model="group" :options="groupOptions" />
           </div>
 
           <div
-            class="inline-flex items-center gap-0.5 rounded-control border border-line-strong bg-surface p-0.5"
+            class="inline-flex shrink-0 items-center gap-0.5 rounded-control border border-line-strong bg-surface p-0.5"
             role="group"
             :aria-label="t('site.sqUnitLabel')"
           >
@@ -128,8 +129,8 @@ onMounted(() => {
               :key="item.value"
               type="button"
               :class="[
-                'numeric rounded-[7px] px-2.5 py-1.5 text-[13px] transition-colors duration-150',
-                unit === item.value ? 'bg-sunken text-ink' : 'text-muted hover:text-ink',
+                'numeric min-h-[34px] rounded-control px-2.5 text-xs transition-colors duration-150 ease-out',
+                unit === item.value ? 'bg-clay-soft text-clay' : 'text-muted hover:text-ink',
               ]"
               :aria-pressed="unit === item.value"
               @click="unit = item.value"
@@ -139,8 +140,8 @@ onMounted(() => {
       </div>
 
       <div ref="catalogTarget" class="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <p class="numeric text-2xs text-faint">{{ t('site.sqResultCount', { count: filtered.length }) }}</p>
-        <p class="text-2xs text-faint">{{ unitHint }}</p>
+        <p v-if="catalogLoaded" aria-live="polite" class="text-xs text-muted">{{ t('site.sqResultCount', { count: filtered.length }) }}</p>
+        <p class="text-xs text-muted">{{ unitHint }}</p>
       </div>
 
       <UiAlert v-if="catalogError" tone="danger" :title="t('site.sqErrorTitle')" class="mt-6">
@@ -168,7 +169,7 @@ onMounted(() => {
         :title="t('site.sqEmptyTitle')"
         :description="t('site.sqEmptyBody')"
       >
-        <UiButton variant="secondary" size="sm" @click="search = ''">{{ t('site.sqReset') }}</UiButton>
+        <UiButton variant="secondary" size="sm" @click="search = ''; group = FILTER_ALL">{{ t('site.sqReset') }}</UiButton>
       </UiEmptyState>
 
       <template v-else>

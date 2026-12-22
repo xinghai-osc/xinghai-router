@@ -273,14 +273,14 @@ const detailOpen = computed({
     <UiTabs v-model="tab" :items="tabs">
       <div v-if="tab === 'usage'" class="space-y-4 pt-4">
         <UiAlert v-if="stats.error.value" tone="danger" :title="t('common.loadFailed')">{{ stats.error.value }}</UiAlert>
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div v-for="tile in statTiles" :key="tile.key" class="rounded-card border border-line bg-surface px-4 py-3">
+        <div class="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-line bg-line sm:grid-cols-4 xl:grid-cols-6">
+          <div v-for="tile in statTiles" :key="tile.key" class="min-w-0 bg-surface px-3 py-2.5">
             <UiTooltip v-if="tile.hint" :content="tile.hint">
               <p tabindex="0" class="w-fit text-2xs text-muted">{{ t(`admin.${tile.key}`) }}</p>
             </UiTooltip>
             <p v-else class="text-2xs text-muted">{{ t(`admin.${tile.key}`) }}</p>
             <UiSkeleton v-if="stats.pending.value" class="mt-2 h-5 w-20" />
-            <p v-else class="numeric mt-1 text-lg text-ink">{{ stats.error.value ? '—' : tile.value }}</p>
+            <p v-else class="numeric mt-1 text-base font-semibold text-ink [overflow-wrap:anywhere]">{{ stats.error.value ? '—' : tile.value }}</p>
           </div>
         </div>
 
@@ -301,7 +301,7 @@ const detailOpen = computed({
                 <PopoverPortal>
                   <PopoverContent
                     :side-offset="6"
-                    class="animate-pop z-50 w-[min(520px,calc(100vw-2rem))] rounded-control border border-line bg-surface p-3 shadow-pop"
+                    class="animate-pop z-50 max-h-[min(75dvh,var(--reka-popover-content-available-height))] w-[min(520px,calc(100vw-2rem))] overflow-y-auto rounded-control border border-line bg-surface p-3 shadow-pop"
                   >
                     <div class="space-y-3">
                       <div class="grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
@@ -337,23 +337,23 @@ const detailOpen = computed({
             </div>
 
             <div class="w-full sm:w-48">
-              <UiInput v-model="filters.model" :placeholder="t('admin.filterModel')" />
+              <UiInput v-model="filters.model" :placeholder="t('admin.filterModel')" :aria-label="t('admin.filterModel')" @keydown.enter="!$event.isComposing && applyFilters()" />
             </div>
             <div class="w-full sm:w-48">
-              <UiInput v-model="filters.user_id" mono :placeholder="t('admin.filterUserId')" />
+              <UiInput v-model="filters.user_id" mono :placeholder="t('admin.filterUserId')" :aria-label="t('admin.filterUserId')" @keydown.enter="!$event.isComposing && applyFilters()" />
             </div>
             <div class="w-full sm:w-40">
               <UiSelect v-model="filters.status" :options="statusOptions" :placeholder="t('common.all')" />
             </div>
-            <UiButton variant="ghost" size="sm" class="sm:mb-1" @click="advancedOpen = !advancedOpen">
+            <UiButton variant="ghost" size="sm" class="sm:mb-1" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
               {{ t('admin.moreFilters') }}
               <span v-if="advancedActiveCount" class="inline-flex size-5 items-center justify-center rounded-full bg-clay-soft text-[10px] text-clay">{{ advancedActiveCount }}</span>
               <ChevronDown
-                class="size-3.5 transition-transform duration-200"
+                class="size-3.5 transition-transform duration-150 ease-out"
                 :class="advancedOpen && 'rotate-180'"
               />
             </UiButton>
-            <UiButton size="sm" class="sm:mb-1" @click="applyFilters()">
+            <UiButton size="sm" class="sm:mb-1" :loading="usage.pending.value" @click="applyFilters()">
               <Search class="size-4" />
               {{ t('common.search') }}
             </UiButton>
@@ -361,13 +361,13 @@ const detailOpen = computed({
 
           <div v-if="advancedOpen" class="mt-2 flex flex-wrap items-end gap-2 border-t border-line pt-3">
             <div class="w-full sm:w-48">
-              <UiInput v-model="filters.channel_id" mono :placeholder="t('admin.filterChannelId')" />
+              <UiInput v-model="filters.channel_id" mono :placeholder="t('admin.filterChannelId')" :aria-label="t('admin.filterChannelId')" @keydown.enter="!$event.isComposing && applyFilters()" />
             </div>
             <div class="w-full sm:w-48">
-              <UiInput v-model="filters.group_id" mono :placeholder="t('admin.filterGroupId')" />
+              <UiInput v-model="filters.group_id" mono :placeholder="t('admin.filterGroupId')" :aria-label="t('admin.filterGroupId')" @keydown.enter="!$event.isComposing && applyFilters()" />
             </div>
             <div class="w-full sm:w-72">
-              <UiInput v-model="filters.request_id" mono :placeholder="t('admin.requestId')" />
+              <UiInput v-model="filters.request_id" mono :placeholder="t('admin.requestId')" :aria-label="t('admin.requestId')" @keydown.enter="!$event.isComposing && applyFilters()" />
             </div>
           </div>
 
@@ -388,6 +388,7 @@ const detailOpen = computed({
 
         <ConsoleOpsListState
           :pending="usage.pending.value"
+          :retry="() => loadUsage(true, true)"
           :error="usage.error.value"
           :empty="!usage.data.value.data.length"
           :empty-icon="ScrollText"
@@ -402,6 +403,8 @@ const detailOpen = computed({
                 <th>{{ t('admin.user') }}</th>
                 <th>{{ t('admin.keyName') }}</th>
                 <th>{{ t('admin.model') }}</th>
+                <th>{{ t('admin.requestPath') }}</th>
+                <th>{{ t('admin.upstreamPathLabel') }}</th>
                 <th>{{ t('admin.channel') }}</th>
                 <th>{{ t('admin.channelKey') }}</th>
                 <th>{{ t('admin.groups') }}</th>
@@ -412,7 +415,7 @@ const detailOpen = computed({
                 <th>{{ t('admin.logTiming') }}</th>
                 <th class="num">{{ t('admin.cost') }}</th>
                 <th>{{ t('admin.errorDetail') }}</th>
-                <th>{{ t('common.detail') }}</th>
+                <th class="sticky right-0 bg-surface">{{ t('common.detail') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -422,6 +425,12 @@ const detailOpen = computed({
                 <td class="text-muted">{{ log.user_name || shortId(log.user_id) }}</td>
                 <td class="text-muted">{{ log.key_name || '—' }}</td>
                 <td class="font-medium text-ink">{{ log.model }}</td>
+                <td class="font-mono text-[13px] text-muted">
+                  <span class="block max-w-64 truncate" :title="log.request_path || undefined">{{ log.request_path || '—' }}</span>
+                </td>
+                <td class="font-mono text-[13px] text-muted">
+                  <span class="block max-w-64 truncate" :title="log.upstream_path || undefined">{{ log.upstream_path || '—' }}</span>
+                </td>
                 <td class="text-muted">{{ log.channel_name || '—' }}</td>
                 <td class="text-muted">{{ log.channel_key_name || '—' }}</td>
                 <td class="text-muted">{{ log.group_name || '—' }}</td>
@@ -445,7 +454,7 @@ const detailOpen = computed({
                   </div>
                   <span v-else class="text-faint">—</span>
                 </td>
-                <td>
+                <td class="sticky right-0 bg-surface">
                   <UiButton variant="ghost" size="sm" @click="detailTarget = log">{{ t('common.detail') }}</UiButton>
                 </td>
               </tr>
@@ -489,6 +498,7 @@ const detailOpen = computed({
 
         <ConsoleOpsListState
           :pending="requests.pending.value"
+          :retry="() => requests.load('', true)"
           :error="requests.error.value"
           :empty="!requests.data.value.data.length"
           :empty-icon="ScrollText"
@@ -503,6 +513,8 @@ const detailOpen = computed({
                 <th>{{ t('admin.user') }}</th>
                 <th>{{ t('admin.keyName') }}</th>
                 <th>{{ t('admin.model') }}</th>
+                <th>{{ t('admin.requestPath') }}</th>
+                <th>{{ t('admin.upstreamPathLabel') }}</th>
                 <th>{{ t('admin.channel') }}</th>
                 <th>{{ t('admin.channelKey') }}</th>
                 <th>{{ t('admin.statusCode') }}</th>
@@ -512,7 +524,7 @@ const detailOpen = computed({
                 <th>{{ t('admin.logTiming') }}</th>
                 <th>{{ t('admin.errorCode') }}</th>
                 <th>{{ t('admin.errorDetail') }}</th>
-                <th>{{ t('common.detail') }}</th>
+                <th class="sticky right-0 bg-surface">{{ t('common.detail') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -522,6 +534,12 @@ const detailOpen = computed({
                 <td class="text-muted">{{ log.user_name || shortId(log.user_id) }}</td>
                 <td class="text-muted">{{ log.key_name || '—' }}</td>
                 <td class="font-medium text-ink">{{ log.model }}</td>
+                <td class="font-mono text-[13px] text-muted">
+                  <span class="block max-w-64 truncate" :title="log.request_path || undefined">{{ log.request_path || '—' }}</span>
+                </td>
+                <td class="font-mono text-[13px] text-muted">
+                  <span class="block max-w-64 truncate" :title="log.upstream_path || undefined">{{ log.upstream_path || '—' }}</span>
+                </td>
                 <td class="text-muted">{{ log.channel_name || '—' }}</td>
                 <td class="text-muted">{{ log.channel_key_name || '—' }}</td>
                 <td><UiBadge :tone="statusTone(log.status_code)">{{ log.status_code }}</UiBadge></td>
@@ -537,7 +555,7 @@ const detailOpen = computed({
                   </div>
                   <span v-else class="text-faint">—</span>
                 </td>
-                <td>
+                <td class="sticky right-0 bg-surface">
                   <UiButton variant="ghost" size="sm" @click="detailTarget = log">{{ t('common.detail') }}</UiButton>
                 </td>
               </tr>
@@ -556,6 +574,14 @@ const detailOpen = computed({
         <div>
           <div class="mb-1 text-xs text-muted">{{ t('admin.clientIp') }}</div>
           <div class="font-mono text-ink">{{ detailTarget?.client_ip || '—' }}</div>
+        </div>
+        <div>
+          <div class="mb-1 text-xs text-muted">{{ t('admin.requestPath') }}</div>
+          <div class="break-all font-mono text-ink">{{ detailTarget?.request_path || '—' }}</div>
+        </div>
+        <div>
+          <div class="mb-1 text-xs text-muted">{{ t('admin.upstreamPathLabel') }}</div>
+          <div class="break-all font-mono text-ink">{{ detailTarget?.upstream_path || '—' }}</div>
         </div>
         <div>
           <div class="mb-1 text-xs text-muted">{{ t('admin.userAgent') }}</div>

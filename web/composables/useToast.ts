@@ -19,7 +19,8 @@ export function useToast() {
   function push(tone: ToastTone, title: string, body?: string) {
     sequence += 1
     const id = sequence
-    toasts.value = [...toasts.value, { id, tone, title, body }]
+    const others = toasts.value.filter(item => item.title !== title || item.tone !== tone || item.body !== body)
+    toasts.value = [...others.slice(-2), { id, tone, title, body }]
     if (import.meta.client) setTimeout(() => dismiss(id), tone === 'danger' ? 6000 : 3500)
     return id
   }

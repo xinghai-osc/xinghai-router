@@ -17,7 +17,8 @@ withDefaults(defineProps<{
         <TooltipContent
           :side="side"
           :side-offset="6"
-          class="animate-pop z-50 max-w-64 rounded-[8px] bg-ink px-2.5 py-1.5 text-2xs text-paper shadow-pop"
+          :collision-padding="8"
+          class="animate-pop z-50 max-w-64 rounded-control bg-ink px-3 py-2 text-xs wrap-anywhere text-paper shadow-pop"
         >
           {{ content }}
         </TooltipContent>

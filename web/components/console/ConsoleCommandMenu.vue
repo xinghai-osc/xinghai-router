@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUpRight, Command, CornerDownLeft, Search } from 'lucide-vue-next'
+import { ArrowUpRight, CornerDownLeft, Search } from 'lucide-vue-next'
 import { NAV_SECTIONS } from '~/src/nav'
 
 const props = withDefaults(defineProps<{ can?: (permission: string) => boolean }>(), { can: () => false })
@@ -20,7 +20,11 @@ const items = computed(() => NAV_SECTIONS.flatMap(section => section.items
 const filteredItems = computed(() => {
   const needle = query.value.trim().toLocaleLowerCase()
   if (!needle) return items.value
-  return items.value.filter(item => `${item.label} ${item.section}`.toLocaleLowerCase().includes(needle))
+  const terms = needle.split(/\s+/)
+  return items.value.filter(item => {
+    const text = `${item.label} ${item.section} ${item.to}`.toLocaleLowerCase()
+    return terms.every(term => text.includes(term))
+  })
 })
 
 watch(open, value => {
@@ -62,6 +66,7 @@ function go(to: string) {
 }
 
 function onInputKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     if (filteredItems.value.length) selectedIndex.value = (selectedIndex.value + 1) % filteredItems.value.length
@@ -97,7 +102,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
   <button
     ref="trigger"
     type="button"
-    class="glass-control inline-flex h-10 min-w-10 items-center justify-center gap-2 rounded-full border border-line/60 px-3 text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay sm:min-w-44 sm:justify-start"
+    class="inline-flex h-10 min-w-10 items-center justify-center gap-2 rounded-control px-2.5 sm:h-9 sm:border sm:border-line sm:bg-paper text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay sm:min-w-44 sm:justify-start"
     :aria-label="t('console.commandSearch')"
     :title="t('console.commandSearchHint')"
     aria-haspopup="dialog"
@@ -107,8 +112,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
     <Search class="size-4 shrink-0" aria-hidden="true" />
     <span class="hidden flex-1 text-left text-xs sm:inline">{{ t('console.commandSearch') }}</span>
     <kbd class="hidden items-center gap-0.5 rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-2xs text-faint sm:inline-flex">
-      <Command class="size-3" aria-hidden="true" />
-      K
+      /
     </kbd>
   </button>
 
@@ -131,14 +135,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
       >
     </div>
 
-    <div :id="listId" class="mt-4 max-h-[50vh] overflow-y-auto" role="listbox" :aria-label="t('console.commandSearch')">
+    <div :id="listId" class="mt-3 max-h-[48dvh] overflow-y-auto overscroll-contain" role="listbox" :aria-label="t('console.commandSearch')">
       <div v-if="filteredItems.length" class="space-y-1">
         <button
           v-for="(item, index) in filteredItems"
           :id="`${listId}-${index}`"
           :key="item.to"
           type="button"
-          class="group flex w-full items-center gap-3 rounded-control px-3 py-3 text-left transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-clay"
+          class="group flex w-full items-center gap-2.5 rounded-control px-3 py-2.5 text-left transition-colors duration-150 ease-out focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-clay"
           :class="index === selectedIndex ? 'bg-clay-soft text-clay' : 'text-muted hover:bg-sunken hover:text-ink'"
           role="option"
           tabindex="-1"
@@ -147,13 +151,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
           @mouseenter="selectedIndex = index"
           @click="go(item.to)"
         >
-          <span class="flex size-8 shrink-0 items-center justify-center rounded-control bg-surface text-clay">
-            <component :is="item.icon" class="size-4" aria-hidden="true" />
-          </span>
-          <span class="min-w-0 flex-1">
-            <span class="block truncate text-sm font-medium">{{ item.label }}</span>
-            <span class="mt-0.5 block truncate text-xs text-faint">{{ item.section }}</span>
-          </span>
+          <component :is="item.icon" class="size-4 shrink-0" aria-hidden="true" />
+          <span class="min-w-0 flex-1 text-sm font-medium [overflow-wrap:anywhere]">{{ item.label }}</span>
+          <span class="max-w-[35%] truncate text-xs text-muted">{{ item.section }}</span>
           <ArrowUpRight v-if="isCurrent(item.to)" class="size-4 shrink-0 text-clay" aria-hidden="true" />
           <CornerDownLeft v-else class="size-4 shrink-0 text-faint opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
         </button>
@@ -164,7 +164,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
     <template #footer>
       <div class="flex w-full items-center justify-between gap-3 text-2xs text-faint">
         <span>{{ t('console.commandSearchHint') }}</span>
-        <span class="font-mono">↑↓ {{ t('console.commandSearchSelect') }} · Enter</span>
+        <span class="font-mono">↑↓ {{ t('console.commandSearchSelect') }} · ↵</span>
       </div>
     </template>
   </UiDialog>

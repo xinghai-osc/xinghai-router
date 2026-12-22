@@ -28,7 +28,7 @@ usePageSeo({
 
 <template>
   <div>
-    <SiteHero :models="models" :catalog-loading="catalogLoading || !catalogRequested" />
+    <SiteHero :models="models" />
     <SiteVideo />
     <SiteFeatureGrid :models="models" />
     <SiteModelWall :models="models" :loading="catalogLoading || !catalogRequested" :error="catalogError" @retry="loadCatalog(true)" />

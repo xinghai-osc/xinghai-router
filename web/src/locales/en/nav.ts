@@ -1,4 +1,5 @@
 export default {
+  adminArea: 'Admin',
   adminRewardRisk: 'Reward risk',
 
   workspaces: 'Workspaces',

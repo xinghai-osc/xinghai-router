@@ -22,7 +22,7 @@ export function useNotifications() {
   }
 
   function saveDismissedIds(ids: Set<string>) {
-    localStorage.setItem(dismissedStorageKey, JSON.stringify([...ids]))
+    try { localStorage.setItem(dismissedStorageKey, JSON.stringify([...ids])) } catch { return }
   }
 
   function hasNewNotifications(items: Notification[]) {

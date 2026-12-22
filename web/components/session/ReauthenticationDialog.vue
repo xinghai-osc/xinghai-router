@@ -70,6 +70,7 @@ async function submit() {
           id="reauthentication-password"
           v-model="password"
           type="password"
+          revealable
           autocomplete="current-password"
           :disabled="busy"
           :invalid="Boolean(error)"

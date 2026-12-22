@@ -18,9 +18,9 @@ withDefaults(defineProps<{
   >
     <header
       v-if="title || $slots.title || description || $slots.description || $slots.actions"
-      class="ui-card-header flex flex-wrap items-start justify-between gap-x-6 gap-y-3 rounded-t-[inherit] border-b border-line bg-sunken/30 px-4 py-4 sm:px-6 sm:py-5"
+      class="ui-card-header flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-t-[inherit] border-b border-line px-card py-4"
     >
-      <div v-if="title || $slots.title || description || $slots.description" class="min-w-0 flex-1 basis-48">
+      <div v-if="title || $slots.title || description || $slots.description" class="min-w-0 flex-1 basis-48 wrap-anywhere">
         <h2 v-if="title || $slots.title" class="text-base leading-6 font-semibold tracking-tight text-ink">
           <slot name="title">{{ title }}</slot>
         </h2>
@@ -28,16 +28,16 @@ withDefaults(defineProps<{
           <slot name="description">{{ description }}</slot>
         </p>
       </div>
-      <div v-if="$slots.actions" class="flex max-w-full flex-wrap items-center gap-2">
+      <div v-if="$slots.actions" class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
         <slot name="actions" />
       </div>
     </header>
 
-    <div :class="cn('min-w-0', !flush && 'p-4 sm:p-6')">
+    <div :class="cn('min-w-0', flush ? 'ui-card-flush' : 'p-card')">
       <slot />
     </div>
 
-    <footer v-if="$slots.footer" class="rounded-b-[inherit] border-t border-line bg-sunken/30 px-4 py-4 sm:px-6">
+    <footer v-if="$slots.footer" class="rounded-b-[inherit] border-t border-line bg-sunken/30 px-card py-3">
       <slot name="footer" />
     </footer>
   </section>

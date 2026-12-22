@@ -65,7 +65,7 @@
   --shimmer-highlight: rgb(255 255 255 / 0.06);
 }
 
-:root[data-preset='shadcn'] :is(.glass-control, .ui-card, .ui-table, [class*='rounded-card'][class*='bg-surface'], .console-sidebar, #console-mobile-nav) {
+:root[data-preset='shadcn'] :is(.glass-control, .ui-card, .ui-table, .console-sidebar, #console-mobile-nav) {
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -102,15 +102,6 @@
 :root[data-preset='shadcn'] .ui-badge {
   border-radius: 6px;
   font-size: 0.75rem;
-}
-
-:root[data-preset='shadcn'] .ui-switch {
-  height: 20px;
-  width: 36px;
-}
-
-:root[data-preset='shadcn'] .ui-switch [data-state='checked'] {
-  transform: translateX(14px);
 }
 
 :root[data-preset='shadcn'] .ui-shadcn-table {

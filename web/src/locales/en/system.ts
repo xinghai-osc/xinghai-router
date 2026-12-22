@@ -1,4 +1,6 @@
 export default {
+  siteNameHint: 'The name shown in navigation, page titles, and emails.',
+  maintenanceMode: 'Maintenance mode',
   frontendVersion: 'Frontend version',
   runningFrontendVersion: 'This page is running {version}',
   defaultFrontendVersion: 'Default frontend version',

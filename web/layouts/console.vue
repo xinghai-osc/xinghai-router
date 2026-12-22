@@ -69,12 +69,12 @@ watchEffect(() => {
     <DialogRoot v-model:open="navOpen">
       <DialogPortal>
         <DialogOverlay class="animate-fade fixed inset-0 z-50 bg-[var(--overlay)]" />
-        <DialogContent id="console-mobile-nav" class="fixed inset-y-3 left-3 z-50 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-[1.75rem] border border-line bg-surface/95 shadow-pop backdrop-blur-xl focus:outline-none" :aria-describedby="undefined">
+        <DialogContent id="console-mobile-nav" class="fixed inset-y-0 left-0 z-50 w-80 max-w-[calc(100vw-1rem)] overflow-hidden border-r border-line bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop focus:outline-none" :aria-describedby="undefined">
           <DialogTitle class="sr-only">{{ t('common.menu') }}</DialogTitle>
-          <DialogClose class="absolute top-4 right-3 z-10 flex size-10 items-center justify-center rounded-control bg-surface text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink" :aria-label="t('common.close')">
+          <DialogClose class="absolute top-2 right-3 z-10 flex size-10 items-center justify-center rounded-control bg-surface text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink" :aria-label="t('common.close')">
             <X class="size-4" aria-hidden="true" />
           </DialogClose>
-          <ConsoleSidebar :can="canNavigate" :site-name="settings.name" :icon-url="settings.icon_url" class="[&>div:first-child]:pr-14" />
+          <ConsoleSidebar :can="canNavigate" :site-name="settings.name" :icon-url="settings.icon_url" class="[&>div:first-child]:pr-14" @navigate="navOpen = false" />
         </DialogContent>
       </DialogPortal>
     </DialogRoot>
@@ -87,7 +87,7 @@ watchEffect(() => {
         </template>
       </ConsoleHeader>
 
-      <main id="console-content" tabindex="-1" class="mx-auto min-w-0 w-full max-w-[var(--layout-console-width)] flex-1 scroll-mt-24 space-y-6 px-4 py-8 outline-none sm:px-6 lg:px-8 lg:py-8 xl:px-10">
+      <main id="console-content" tabindex="-1" class="mx-auto min-w-0 w-full max-w-[var(--layout-console-width)] flex-1 scroll-mt-16 space-y-4 px-gutter py-4 outline-none sm:py-5 xl:py-6">
         <UiAlert v-if="mustChangePassword" tone="warn" :title="t('console.mustChangePasswordTitle')">
           {{ t('console.mustChangePasswordBody') }}
         </UiAlert>
@@ -115,7 +115,7 @@ watchEffect(() => {
           <UiAlert v-if="workspace && !workspace.is_personal" :title="t('console.workspaceActive', { name: workspace.name })">
             {{ t('console.workspaceScopeNotice') }}
           </UiAlert>
-          <div :key="workspacePageKey"><slot /></div>
+          <div :key="workspacePageKey" class="min-w-0"><slot /></div>
         </template>
       </main>
     </div>

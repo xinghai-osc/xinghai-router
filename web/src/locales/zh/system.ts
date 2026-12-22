@@ -1,4 +1,7 @@
 export default {
+  siteName: '站点名称',
+  statusDisabled: '已停用',
+  maintenanceMode: '维护模式',
   frontendVersion: '前端版本',
   runningFrontendVersion: '当前页面使用 {version}',
   defaultFrontendVersion: '默认前端版本',

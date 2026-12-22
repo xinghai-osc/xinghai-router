@@ -1,4 +1,5 @@
 export default {
+  adminArea: '管理端',
   adminRewardRisk: '奖励风控',
 
   workspaces: '工作空间',

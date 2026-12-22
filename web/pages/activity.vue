@@ -46,11 +46,13 @@ onMounted(load)
 
 <template>
   <div>
-    <section class="shell pt-16 pb-10 md:pt-20">
-      <div class="max-w-2xl space-y-3">
-        <p class="text-2xs font-medium tracking-wide text-clay uppercase">{{ t('site.activityEyebrow') }}</p>
-        <h1 class="display text-4xl text-ink md:text-5xl">{{ t('site.activityTitle') }}</h1>
-        <p class="text-muted">{{ t('site.activityLead') }}</p>
+    <section class="shell pt-9 pb-6 md:pt-12 md:pb-8">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div class="max-w-2xl space-y-2">
+        <h1 class="display text-3xl text-ink md:text-4xl">{{ t('site.activityTitle') }}</h1>
+        <p class="text-sm leading-6 text-muted">{{ t('site.activityLead') }}</p>
+        </div>
+        <UiButton v-if="signedIn" variant="secondary" :loading="pending" @click="load">{{ t('common.refresh') }}</UiButton>
       </div>
     </section>
 
@@ -82,7 +84,7 @@ onMounted(load)
         :description="t('site.activityEmptyBody')"
       />
 
-      <div v-else class="overflow-x-auto rounded-card border border-line bg-surface">
+      <div v-else :aria-busy="pending">
         <UiTable dense>
           <thead>
             <tr>

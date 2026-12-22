@@ -5,11 +5,11 @@ withDefaults(defineProps<{ rows?: number; class?: string }>(), { rows: 1 })
 </script>
 
 <template>
-  <div class="space-y-2">
+  <div class="min-w-0 space-y-2" aria-hidden="true">
     <div
       v-for="row in rows"
       :key="row"
-      :class="cn('h-4 overflow-hidden rounded-[6px] bg-sunken', $props.class)"
+      :class="cn('h-4 max-w-full overflow-hidden rounded-control bg-sunken', $props.class)"
       :style="rows > 1 && row === rows ? { width: '60%' } : undefined"
     >
       <div class="skeleton-shimmer h-full w-full" />
@@ -22,7 +22,7 @@ withDefaults(defineProps<{ rows?: number; class?: string }>(), { rows: 1 })
   background: linear-gradient(
     90deg,
     transparent 0%,
-    var(--shimmer-highlight, rgb(255 255 255 / 0.45)) 50%,
+    var(--shimmer-highlight) 50%,
     transparent 100%
   );
   animation: skeleton-shimmer 1.6s ease-in-out infinite;

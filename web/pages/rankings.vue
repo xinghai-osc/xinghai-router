@@ -62,16 +62,15 @@ onMounted(load)
 
 <template>
   <div>
-    <section class="shell pt-16 pb-10 md:pt-20">
+    <section class="shell pt-9 pb-6 md:pt-12 md:pb-8">
       <div class="flex flex-wrap items-end justify-between gap-6">
-        <div class="max-w-2xl space-y-3">
-          <p class="text-2xs font-medium tracking-wide text-clay uppercase">{{ t('site.rkEyebrow') }}</p>
-          <h1 class="display text-4xl text-ink md:text-5xl">{{ t('site.rkTitle') }}</h1>
-          <p class="text-muted">{{ t('site.rkLead') }}</p>
+        <div class="max-w-2xl space-y-2">
+          <h1 class="display text-3xl text-ink md:text-4xl">{{ t('site.rkTitle') }}</h1>
+          <p class="text-sm leading-6 text-muted">{{ t('site.rkLead') }}</p>
         </div>
 
         <div
-          class="inline-flex items-center gap-0.5 rounded-control border border-line-strong bg-surface p-0.5"
+          class="grid w-full grid-cols-4 items-stretch gap-1 rounded-control border border-line bg-surface p-1 sm:w-auto"
           role="group"
           :aria-label="t('site.rkPeriodLabel')"
         >
@@ -80,8 +79,8 @@ onMounted(load)
             :key="item.value"
             type="button"
             :class="[
-              'rounded-[7px] px-3 py-1.5 text-[13px] transition-colors duration-150',
-              period === item.value ? 'bg-sunken text-ink' : 'text-muted hover:text-ink',
+              'min-h-9 rounded-control px-1 text-xs font-medium transition-colors duration-150 ease-out sm:px-3 sm:text-[13px]',
+              period === item.value ? 'bg-clay-soft text-clay' : 'text-muted hover:text-ink',
             ]"
             :aria-pressed="period === item.value"
             @click="period = item.value"
@@ -96,9 +95,9 @@ onMounted(load)
         <UiButton variant="link" size="sm" class="ml-1 h-auto p-0" @click="load">{{ t('common.retry') }}</UiButton>
       </UiAlert>
 
-      <div v-else-if="!loaded || (pending && !rankings)" class="space-y-6">
-        <div class="grid gap-4 sm:grid-cols-3">
-          <div v-for="index in 3" :key="index" class="rounded-card border border-line bg-surface p-5">
+      <div v-else-if="!loaded || pending" class="space-y-6">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div v-for="index in 3" :key="index" class="rounded-card border border-line bg-surface p-5 max-sm:last:col-span-2">
             <UiSkeleton :rows="2" />
           </div>
         </div>
@@ -115,24 +114,27 @@ onMounted(load)
       />
 
       <template v-else-if="rankings">
-        <div class="grid gap-4 sm:grid-cols-3">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div v-for="item in stats" :key="item.key" class="rounded-card border border-line bg-surface px-5 py-4">
-            <p class="text-2xs text-faint">{{ t(item.key) }}</p>
+            <p class="text-xs text-muted">{{ t(item.key) }}</p>
             <p class="numeric mt-1 text-2xl text-ink">{{ item.value }}</p>
           </div>
-          <div class="rounded-card border border-line bg-sunken px-5 py-4">
-            <p class="text-2xs text-faint">{{ t('common.updatedAt') }}</p>
-            <p class="numeric mt-1 text-[13px] text-muted">
-              {{ t('site.rkUpdatedAt', { time: formatDateTime(rankings.updated_at) }) }}
+          <div class="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-surface px-5 py-3 sm:col-span-1 sm:block sm:py-4">
+            <p class="text-xs text-muted">{{ t('common.updatedAt') }}</p>
+            <p class="mt-1 text-sm text-muted">
+              {{ formatDateTime(rankings.updated_at) }}
             </p>
           </div>
         </div>
 
-        <UiTabs v-model="tab" :items="tabs" class="mt-10">
-          <div class="pt-5">
+        <UiTabs v-model="tab" :items="tabs" class="mt-6">
+          <div class="pt-3">
             <RankingsModelTable v-if="tab === 'models'" :rows="rankings.models" />
 
-            <RankingsVendorTable v-else-if="tab === 'vendors'" :rows="rankings.vendors" />
+            <template v-else-if="tab === 'vendors'">
+              <RankingsVendorTable v-if="rankings.vendors.length" :rows="rankings.vendors" />
+              <UiEmptyState v-else :title="t('common.empty')" />
+            </template>
 
             <template v-else>
               <UiEmptyState
@@ -143,7 +145,7 @@ onMounted(load)
               />
               <div v-else class="space-y-3">
                 <RankingsUserTable :rows="rankings.users" />
-                <p class="text-2xs text-faint">{{ t('site.rkPrivacyNote') }}</p>
+                <p class="text-xs text-muted">{{ t('site.rkPrivacyNote') }}</p>
               </div>
             </template>
           </div>

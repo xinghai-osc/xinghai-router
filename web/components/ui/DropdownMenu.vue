@@ -18,7 +18,8 @@ withDefaults(defineProps<{
         :align="align"
         :side="side"
         :side-offset="6"
-        class="glass-control animate-pop z-50 max-h-[var(--reka-dropdown-menu-content-available-height)] min-w-44 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-2xl border border-line p-1 shadow-pop [--glass-opacity:90%] motion-reduce:animate-none"
+        :collision-padding="10"
+        class="animate-pop z-[110] max-h-[var(--reka-dropdown-menu-content-available-height)] min-w-44 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-card border border-line bg-surface p-1.5 shadow-pop motion-reduce:animate-none"
       >
         <slot />
       </DropdownMenuContent>

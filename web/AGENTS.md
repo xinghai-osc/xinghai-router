@@ -53,9 +53,21 @@ Other tokens: `rounded-card` (16px), `rounded-control` (10px), `shadow-pop`
 (overlays only), `text-2xs`, and the utilities `display` (serif headline),
 `numeric` (tabular mono digits), `shell` (page container).
 
+Spacing: one-off gaps use the numeric Tailwind scale (0.25rem steps). Two
+responsive slots are tokenised in `assets/css/tokens.css` — never re-derive
+their values by hand:
+
+| Slot | Utilities | Value |
+| --- | --- | --- |
+| Card / dialog inner padding | `p-card`, `px-card` | 16px mobile → 20px ≥sm |
+| Console page side inset | `px-gutter` | 12px → 20px ≥sm → 28px ≥xl |
+
+Rhythm defaults: console pages stack sections with `space-y-4`; card/dialog
+headers keep `py-4`, footers `py-3`; public page sections stay
+`py-20 md:py-24`.
+
 Style rules: borders over shadows; shadows only on dialogs and dropdowns.
-Transitions are 150ms ease-out on colour/opacity/transform only. Section
-padding on public pages is `py-20 md:py-24`.
+Transitions are 150ms ease-out on colour/opacity/transform only.
 
 ## i18n is mandatory
 

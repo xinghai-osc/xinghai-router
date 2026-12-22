@@ -1,217 +1,120 @@
 <script setup lang="ts">
-import { ChevronDown, RotateCcw } from 'lucide-vue-next'
+import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
+import { ChevronDown, RotateCcw, SlidersHorizontal } from 'lucide-vue-next'
 import { FILTER_ALL, type ContextBucket, type Modality } from '~/src/marketplace'
 import type { CatalogGroup } from '~/src/api'
 
 const props = defineProps<{
   vendors: { name: string; slug: string; count: number }[]
   groups: CatalogGroup[]
-  metadataAvailability?: { input: boolean; output: boolean; context: boolean }
+  metadataAvailability: { input: boolean; output: boolean; context: boolean }
+  resultCount: number
 }>()
 
 const vendor = defineModel<string>('vendor', { required: true })
 const group = defineModel<string>('group', { required: true })
-const inputModalities = defineModel<Modality[]>('inputModalities', { default: () => [] })
-const outputModalities = defineModel<Modality[]>('outputModalities', { default: () => [] })
-const contextBuckets = defineModel<ContextBucket[]>('contextBuckets', { default: () => [] })
-const emit = defineEmits<{ clear: [] }>()
+const inputModalities = defineModel<Modality[]>('inputModalities', { required: true })
+const outputModalities = defineModel<Modality[]>('outputModalities', { required: true })
+const contextBuckets = defineModel<ContextBucket[]>('contextBuckets', { required: true })
+const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
-
-type Section = 'input' | 'output' | 'context' | 'vendor' | 'group'
-
-const sectionOpen = reactive<Record<Section, boolean>>({
-  input: true,
-  output: true,
-  context: true,
-  vendor: true,
-  group: true,
-})
-
-const modeOptions = computed(() => [
-  { value: 'text', label: t('site.sqModeText') },
-  { value: 'image', label: t('site.sqModeImage') },
-  { value: 'audio', label: t('site.sqModeAudio') },
-  { value: 'video', label: t('site.sqModeVideo') },
-  { value: 'file', label: t('site.sqModeFile') },
+const desktop = useMediaQuery('(min-width: 1024px)')
+const [DefineFilters, FilterFields] = createReusableTemplate()
+const id = useId()
+const collapsed = reactive(new Set<string>())
+const modeKeys: Record<Modality, string> = {
+  text: 'site.sqModeText', image: 'site.sqModeImage', audio: 'site.sqModeAudio', video: 'site.sqModeVideo', file: 'site.sqModeFile',
+}
+const contextKeys: Record<ContextBucket, string> = {
+  '64k': 'site.sqContext64', '128k': 'site.sqContext128', '256k': 'site.sqContext256', '1m': 'site.sqContext1m', '1m-plus': 'site.sqContext1mPlus',
+}
+const vendorOptions = computed(() => [
+  { value: FILTER_ALL, label: t('site.sqAllVendors') },
+  ...props.vendors.map(item => ({ value: item.name, label: t('site.sqFilterVendorOption', { name: item.name, count: item.count }) })),
+])
+const groupOptions = computed(() => [
+  { value: FILTER_ALL, label: t('site.sqAllGroups') },
+  ...props.groups.map(item => ({ value: item.id, label: item.display_name || item.name })),
 ])
 
-const contextOptions = computed(() => [
-  { value: '64k', label: t('site.sqContext64') },
-  { value: '128k', label: t('site.sqContext128') },
-  { value: '256k', label: t('site.sqContext256') },
-  { value: '1m', label: t('site.sqContext1m') },
-  { value: '1m-plus', label: t('site.sqContext1mPlus') },
+function options<T extends string>(keys: Record<T, string>, selection: Ref<T[]>) {
+  return (Object.keys(keys) as T[]).map(value => ({
+    value,
+    label: t(keys[value]),
+    checked: selection.value.includes(value),
+    update: (checked: boolean) => {
+      selection.value = checked ? [...selection.value, value] : selection.value.filter(item => item !== value)
+    },
+  }))
+}
+
+const sections = computed(() => [
+  { id: 'input', title: t('site.sqFilterInputModes'), available: props.metadataAvailability.input, options: options(modeKeys, inputModalities) },
+  { id: 'output', title: t('site.sqFilterOutputModes'), available: props.metadataAvailability.output, options: options(modeKeys, outputModalities) },
+  { id: 'context', title: t('site.sqFilterContext'), available: props.metadataAvailability.context, options: options(contextKeys, contextBuckets) },
 ])
+const hasFilters = computed(() => vendor.value !== FILTER_ALL || group.value !== FILTER_ALL || inputModalities.value.length || outputModalities.value.length || contextBuckets.value.length)
 
-const hasFilters = computed(() => vendor.value !== FILTER_ALL || group.value !== FILTER_ALL || inputModalities.value.length > 0 || outputModalities.value.length > 0 || contextBuckets.value.length > 0)
-
-function toggleValue<T>(values: T[], value: T, checked: boolean): T[] {
-  return checked ? [...new Set([...values, value])] : values.filter(item => item !== value)
+function reset() {
+  vendor.value = FILTER_ALL
+  group.value = FILTER_ALL
+  inputModalities.value = []
+  outputModalities.value = []
+  contextBuckets.value = []
 }
 
-function titleFor(section: Section) {
-  const keys: Record<Section, string> = {
-    input: 'site.sqFilterInputModes',
-    output: 'site.sqFilterOutputModes',
-    context: 'site.sqFilterContext',
-    vendor: 'site.sqFilterVendors',
-    group: 'site.sqFilterGroups',
-  }
-  return t(keys[section])
-}
-
-function toggle(section: Section) {
-  sectionOpen[section] = !sectionOpen[section]
-}
-
-function selectVendor(name: string, checked: boolean) {
-  vendor.value = checked ? name : FILTER_ALL
-}
-
-function selectGroup(id: string, checked: boolean) {
-  group.value = checked ? id : FILTER_ALL
-}
-
-function clearFilters() {
-  emit('clear')
-}
+watch(desktop, () => { open.value = false })
 </script>
 
 <template>
-  <aside class="w-full rounded-card border border-line bg-surface p-3 sm:p-4 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:w-full lg:overflow-y-auto lg:overscroll-contain">
-    <header class="flex items-center justify-between gap-3">
-      <h2 class="text-sm font-semibold text-ink">{{ t('site.sqFilterTitle') }}</h2>
+  <DefineFilters>
+    <div class="space-y-4 pb-4">
+      <UiField :label="t('site.sqVendorLabel')"><UiSelect v-model="vendor" :options="vendorOptions" /></UiField>
+      <UiField :label="t('site.sqGroupLabel')"><UiSelect v-model="group" :options="groupOptions" /></UiField>
+    </div>
+    <section v-for="section in sections" :key="section.id" class="border-t border-line">
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded-control px-2 py-1 text-2xs text-muted transition-colors hover:bg-sunken hover:text-ink disabled:pointer-events-none disabled:opacity-45"
-        :disabled="!hasFilters"
-        :aria-label="t('site.sqFilterClear')"
-        @click="clearFilters"
+        class="flex min-h-11 w-full items-center justify-between gap-2 text-left text-[13px] font-medium text-ink hover:text-clay"
+        :aria-expanded="!collapsed.has(section.id)"
+        :aria-controls="`${id}-${section.id}`"
+        @click="collapsed.has(section.id) ? collapsed.delete(section.id) : collapsed.add(section.id)"
       >
-        <RotateCcw class="size-3" />
-        {{ t('site.sqFilterClear') }}
+        {{ section.title }}
+        <ChevronDown class="size-4 text-faint transition-transform duration-150 ease-out" :class="!collapsed.has(section.id) && 'rotate-180'" aria-hidden="true" />
+      </button>
+      <div v-show="!collapsed.has(section.id)" :id="`${id}-${section.id}`" class="pb-3">
+        <div v-if="section.available" class="grid grid-cols-2 gap-x-2" :class="section.id === 'context' && 'lg:grid-cols-1'">
+          <UiCheckbox
+            v-for="option in section.options"
+            :key="option.value"
+            class="min-h-10 lg:min-h-8"
+            :model-value="option.checked"
+            :label="option.label"
+            @update:model-value="option.update"
+          />
+        </div>
+        <p v-else class="text-xs leading-5 text-faint">{{ t('site.sqFilterUnavailable') }}</p>
+      </div>
+    </section>
+  </DefineFilters>
+
+  <aside v-if="desktop" class="sticky top-24 max-h-[calc(100dvh-7rem)] min-w-0 overflow-y-auto overscroll-contain rounded-card border border-line bg-surface px-4 pt-3 pb-1">
+    <header class="mb-4 flex items-center justify-between gap-2 border-b border-line pb-3">
+      <h2 class="flex items-center gap-2 text-sm font-semibold text-ink">
+        <SlidersHorizontal class="size-4 text-clay" aria-hidden="true" />{{ t('site.sqFilterTitle') }}
+      </h2>
+      <button type="button" class="inline-flex min-h-8 items-center gap-1 text-xs text-muted hover:text-clay disabled:opacity-50" :disabled="!hasFilters" @click="reset">
+        <RotateCcw class="size-3" aria-hidden="true" />{{ t('site.sqFilterClear') }}
       </button>
     </header>
-
-    <div class="mt-2 divide-y divide-line sm:mt-3">
-      <section>
-        <button
-          type="button"
-          class="flex w-full items-center justify-between py-2.5 text-left text-[13px] font-medium text-ink sm:py-3"
-          :aria-expanded="sectionOpen.input"
-          aria-controls="sq-filter-input"
-          @click="toggle('input')"
-        >
-          {{ titleFor('input') }}
-          <ChevronDown class="size-4 text-faint transition-transform duration-150" :class="sectionOpen.input && 'rotate-180'" />
-        </button>
-        <div v-show="sectionOpen.input" id="sq-filter-input" class="grid grid-cols-2 gap-x-4 gap-y-2 pb-3 sm:block sm:space-y-2">
-          <UiCheckbox
-            v-for="option in modeOptions"
-            :key="option.value"
-            :model-value="inputModalities.includes(option.value as Modality)"
-            :disabled="props.metadataAvailability?.input === false"
-            :label="option.label"
-            @update:model-value="value => inputModalities = toggleValue(inputModalities, option.value as Modality, value)"
-          />
-          <p v-if="props.metadataAvailability?.input === false" class="pt-1 text-2xs leading-relaxed text-faint">{{ t('site.sqFilterUnavailable') }}</p>
-        </div>
-      </section>
-
-      <section>
-        <button
-          type="button"
-          class="flex w-full items-center justify-between py-2.5 text-left text-[13px] font-medium text-ink sm:py-3"
-          :aria-expanded="sectionOpen.output"
-          aria-controls="sq-filter-output"
-          @click="toggle('output')"
-        >
-          {{ titleFor('output') }}
-          <ChevronDown class="size-4 text-faint transition-transform duration-150" :class="sectionOpen.output && 'rotate-180'" />
-        </button>
-        <div v-show="sectionOpen.output" id="sq-filter-output" class="grid grid-cols-2 gap-x-4 gap-y-2 pb-3 sm:block sm:space-y-2">
-          <UiCheckbox
-            v-for="option in modeOptions"
-            :key="option.value"
-            :model-value="outputModalities.includes(option.value as Modality)"
-            :disabled="props.metadataAvailability?.output === false"
-            :label="option.label"
-            @update:model-value="value => outputModalities = toggleValue(outputModalities, option.value as Modality, value)"
-          />
-          <p v-if="props.metadataAvailability?.output === false" class="pt-1 text-2xs leading-relaxed text-faint">{{ t('site.sqFilterUnavailable') }}</p>
-        </div>
-      </section>
-
-      <section>
-        <button
-          type="button"
-          class="flex w-full items-center justify-between py-2.5 text-left text-[13px] font-medium text-ink sm:py-3"
-          :aria-expanded="sectionOpen.context"
-          aria-controls="sq-filter-context"
-          @click="toggle('context')"
-        >
-          {{ titleFor('context') }}
-          <ChevronDown class="size-4 text-faint transition-transform duration-150" :class="sectionOpen.context && 'rotate-180'" />
-        </button>
-        <div v-show="sectionOpen.context" id="sq-filter-context" class="grid grid-cols-2 gap-x-4 gap-y-2 pb-3 sm:block sm:space-y-2">
-          <UiCheckbox
-            v-for="option in contextOptions"
-            :key="option.value"
-            :model-value="contextBuckets.includes(option.value as ContextBucket)"
-            :disabled="props.metadataAvailability?.context === false"
-            :label="option.label"
-            @update:model-value="value => contextBuckets = toggleValue(contextBuckets, option.value as ContextBucket, value)"
-          />
-          <p v-if="props.metadataAvailability?.context === false" class="pt-1 text-2xs leading-relaxed text-faint">{{ t('site.sqFilterUnavailable') }}</p>
-        </div>
-      </section>
-
-      <section>
-        <button
-          type="button"
-          class="flex w-full items-center justify-between py-2.5 text-left text-[13px] font-medium text-ink sm:py-3"
-          :aria-expanded="sectionOpen.vendor"
-          aria-controls="sq-filter-vendor"
-          @click="toggle('vendor')"
-        >
-          {{ titleFor('vendor') }}
-          <ChevronDown class="size-4 text-faint transition-transform duration-150" :class="sectionOpen.vendor && 'rotate-180'" />
-        </button>
-        <div v-show="sectionOpen.vendor" id="sq-filter-vendor" class="space-y-2 pb-3">
-          <UiCheckbox :model-value="vendor === FILTER_ALL" :label="t('site.sqVendorChipsAll')" @update:model-value="vendor = FILTER_ALL" />
-          <UiCheckbox
-            v-for="item in props.vendors"
-            :key="item.name"
-            :model-value="vendor === item.name"
-            :label="t('site.sqFilterVendorOption', { name: item.name, count: item.count })"
-            @update:model-value="value => selectVendor(item.name, value)"
-          />
-          <p v-if="!props.vendors.length" class="text-2xs text-faint">{{ t('site.sqCatalogEmptyBody') }}</p>
-        </div>
-      </section>
-
-      <section>
-        <button
-          type="button"
-          class="flex w-full items-center justify-between py-2.5 text-left text-[13px] font-medium text-ink sm:py-3"
-          :aria-expanded="sectionOpen.group"
-          aria-controls="sq-filter-group"
-          @click="toggle('group')"
-        >
-          {{ titleFor('group') }}
-          <ChevronDown class="size-4 text-faint transition-transform duration-150" :class="sectionOpen.group && 'rotate-180'" />
-        </button>
-        <div v-show="sectionOpen.group" id="sq-filter-group" class="space-y-2 pb-1">
-          <UiCheckbox :model-value="group === FILTER_ALL" :label="t('site.sqAllGroups')" @update:model-value="group = FILTER_ALL" />
-          <UiCheckbox
-            v-for="item in props.groups"
-            :key="item.id"
-            :model-value="group === item.id"
-            :label="item.name"
-            @update:model-value="value => selectGroup(item.id, value)"
-          />
-        </div>
-      </section>
-    </div>
+    <FilterFields />
   </aside>
+  <UiSlidePanel v-else v-model:open="open" :title="t('site.sqFilterTitle')" :description="t('site.sqLead')" size="sm">
+    <FilterFields />
+    <template #footer>
+      <UiButton variant="secondary" :disabled="!hasFilters" @click="reset">{{ t('site.sqFilterClear') }}</UiButton>
+      <UiButton class="grow" @click="open = false">{{ t('site.sqShowResults', { count: resultCount }) }}</UiButton>
+    </template>
+  </UiSlidePanel>
 </template>

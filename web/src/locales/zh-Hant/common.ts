@@ -1,4 +1,12 @@
 export default {
+  required: '必填',
+  scrollTable: '橫向捲動以查看更多欄位',
+  scrollLeft: '向左捲動',
+  scrollRight: '向右捲動',
+  backToTop: '回到頂部',
+  pageNotFound: '找不到頁面',
+  pageNotFoundHint: '請檢查網址，或從首頁重新進入。',
+  pageFailedHint: '暫時無法載入頁面，請稍後再試。',
   brand: '星海 Router',
   tagline: '統一大模型網關',
 

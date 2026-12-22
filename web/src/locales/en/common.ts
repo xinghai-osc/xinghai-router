@@ -1,4 +1,12 @@
 export default {
+  required: 'Required',
+  scrollTable: 'Scroll to see more columns',
+  scrollLeft: 'Scroll left',
+  scrollRight: 'Scroll right',
+  backToTop: 'Back to top',
+  pageNotFound: 'Page not found',
+  pageNotFoundHint: 'Check the address or go back to the home page.',
+  pageFailedHint: 'This page could not load. Please try again.',
   brand: 'Xinghai Router',
   tagline: 'Unified LLM gateway',
 

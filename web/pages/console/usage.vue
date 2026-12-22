@@ -207,6 +207,8 @@ function normalizeRow(log: UsageLog): UsageRow {
     created_at: log.created_at,
     client_ip: log.client_ip,
     user_agent: log.user_agent,
+    request_path: log.request_path,
+    upstream_path: log.upstream_path,
     error: log.error_detail,
     key_name: log.key_name,
     subscription: false,
@@ -246,6 +248,8 @@ const activeRows = computed<UsageRow[]>(() => {
       created_at: request.created_at,
       client_ip: '',
       user_agent: '',
+      request_path: '',
+      upstream_path: '',
       error: '',
       key_name: request.key_name,
       subscription: false,
@@ -369,7 +373,7 @@ const clientTarget = ref<UsageRow | null>(null)
 
 <template>
   <UiCard :title="t('nav.usage')" :description="t('console.usageDescription')" flush>
-    <div class="space-y-4 px-5 py-4">
+    <div class="space-y-3 p-3 sm:p-4">
       <div class="rounded-control border border-line bg-sunken/40 p-3">
         <div class="flex flex-wrap items-end gap-2">
           <div class="w-full sm:w-64">
@@ -387,7 +391,7 @@ const clientTarget = ref<UsageRow | null>(null)
               <PopoverPortal>
                 <PopoverContent
                   :side-offset="6"
-                  class="animate-pop z-50 w-[min(520px,calc(100vw-2rem))] rounded-control border border-line bg-surface p-3 shadow-pop"
+                  class="animate-pop z-50 max-h-[min(75dvh,var(--reka-popover-content-available-height))] w-[min(520px,calc(100vw-2rem))] overflow-y-auto rounded-control border border-line bg-surface p-3 shadow-pop"
                 >
                   <div class="space-y-3">
                     <div class="grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
@@ -423,25 +427,25 @@ const clientTarget = ref<UsageRow | null>(null)
           </div>
 
           <div class="w-full sm:w-48">
-            <UiInput v-model="model" :placeholder="t('console.model')" />
+            <UiInput v-model="model" :placeholder="t('console.model')" :aria-label="t('console.model')" @keydown.enter="!$event.isComposing && applySearch()" />
           </div>
           <div class="w-full sm:w-44">
-            <UiInput v-if="!adminView" v-model="group" :placeholder="t('console.group')" />
-            <UiInput v-else v-model="userId" mono :placeholder="t('admin.filterUserId')" />
+            <UiInput v-if="!adminView" v-model="group" :placeholder="t('console.group')" :aria-label="t('console.group')" @keydown.enter="!$event.isComposing && applySearch()" />
+            <UiInput v-else v-model="userId" mono :placeholder="t('admin.filterUserId')" :aria-label="t('admin.filterUserId')" @keydown.enter="!$event.isComposing && applySearch()" />
           </div>
           <div class="w-full sm:w-40">
             <UiSelect v-model="status" :options="statusOptions" :placeholder="t('console.statusAll')" />
           </div>
-          <UiButton variant="ghost" size="sm" class="sm:mb-1" @click="advancedOpen = !advancedOpen">
+          <UiButton variant="ghost" size="sm" class="sm:mb-1" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
             {{ t('console.moreFilters') }}
             <span v-if="advancedActiveCount" class="inline-flex size-5 items-center justify-center rounded-full bg-clay-soft text-[10px] text-clay">{{ advancedActiveCount }}</span>
             <ChevronDown
-              class="size-3.5 transition-transform duration-200"
+              class="size-3.5 transition-transform duration-150 ease-out"
               :class="advancedOpen && 'rotate-180'"
             />
           </UiButton>
 
-          <UiButton size="sm" class="sm:mb-1" @click="applySearch">
+          <UiButton size="sm" class="sm:mb-1" :loading="adminView ? adminUsage.pending.value : pending" @click="applySearch">
             <Search class="size-4" />
             {{ t('common.search') }}
           </UiButton>
@@ -451,7 +455,7 @@ const clientTarget = ref<UsageRow | null>(null)
               type="button"
               class="rounded-[7px] px-3 py-1.5 text-[13px] transition-colors duration-150"
               :class="adminView ? 'text-muted hover:text-ink' : 'bg-clay text-clay-ink'"
-              @click="setAdminView(false)"
+              :aria-pressed="!adminView" @click="setAdminView(false)"
             >
               {{ t('console.viewMine') }}
             </button>
@@ -459,7 +463,7 @@ const clientTarget = ref<UsageRow | null>(null)
               type="button"
               class="rounded-[7px] px-3 py-1.5 text-[13px] transition-colors duration-150"
               :class="adminView ? 'bg-clay text-clay-ink' : 'text-muted hover:text-ink'"
-              @click="setAdminView(true)"
+              :aria-pressed="adminView" @click="setAdminView(true)"
             >
               {{ t('console.viewAdmin') }}
             </button>
@@ -468,63 +472,55 @@ const clientTarget = ref<UsageRow | null>(null)
 
         <div v-if="advancedOpen" class="mt-2 flex flex-wrap items-end gap-2 border-t border-line pt-3">
           <div v-if="!adminView" class="w-full sm:w-52">
-            <UiInput v-model="key" :placeholder="t('console.keyUsed')" />
+            <UiInput v-model="key" :placeholder="t('console.keyUsed')" :aria-label="t('console.keyUsed')" @keydown.enter="!$event.isComposing && applySearch()" />
           </div>
           <div class="w-full sm:w-72">
-            <UiInput v-model="requestId" mono :placeholder="t('console.requestId')" />
+            <UiInput v-model="requestId" mono :placeholder="t('console.requestId')" :aria-label="t('console.requestId')" @keydown.enter="!$event.isComposing && applySearch()" />
           </div>
         </div>
 
         <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-              <span class="h-3.5 w-0.5 rounded-full bg-clay" />
+          <UiSkeleton v-if="statsPending" class="h-7 w-40" />
+          <div v-else-if="!statsError" class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
               <span class="text-muted">{{ t('console.cost') }}</span>
               <span class="numeric font-semibold text-ink">{{ formatMoney(displayStats.cost, 4) }}</span>
             </span>
-            <span class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-              <span class="h-3.5 w-0.5 rounded-full bg-success" />
+            <span class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
               <span class="text-muted">{{ t('console.requests') }}</span>
               <span class="numeric font-semibold text-ink">{{ formatNumber(displayStats.requests) }}</span>
             </span>
-            <span v-if="activeRows.length" class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-              <span class="h-3.5 w-0.5 rounded-full bg-warn" />
+            <span v-if="activeRows.length" class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
               <span class="text-muted">{{ t('console.activeRequests') }}</span>
               <span class="numeric font-semibold text-ink">{{ formatNumber(activeRows.length) }}</span>
             </span>
-            <span class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-              <span class="h-3.5 w-0.5 rounded-full bg-warn" />
+            <span class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
               <span class="text-muted">{{ t('console.tokens') }}</span>
               <span class="numeric font-semibold text-ink">{{ formatCompact(displayStats.tokens) }}</span>
             </span>
             <UiTooltip :content="t('console.usageRateHint')">
-              <span tabindex="0" class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-                <span class="h-3.5 w-0.5 rounded-full bg-success" />
+              <span tabindex="0" class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
                 <span class="text-muted">{{ t('console.averageRpm') }}</span>
                 <UiSkeleton v-if="statsPending" class="h-3 w-10" />
                 <span v-else class="numeric font-semibold text-ink">{{ statsError ? '—' : formatNumber(displayStats.rpm) }}</span>
               </span>
             </UiTooltip>
             <UiTooltip :content="t('console.usageRateHint')">
-              <span tabindex="0" class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-                <span class="h-3.5 w-0.5 rounded-full bg-warn" />
+              <span tabindex="0" class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
                 <span class="text-muted">{{ t('console.averageTpm') }}</span>
                 <UiSkeleton v-if="statsPending" class="h-3 w-10" />
                 <span v-else class="numeric font-semibold text-ink">{{ statsError ? '—' : formatNumber(displayStats.tpm) }}</span>
               </span>
             </UiTooltip>
-            <span v-if="adminView" class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-              <span class="h-3.5 w-0.5 rounded-full bg-success" />
+            <span v-if="adminView" class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
               <span class="text-muted">{{ t('admin.statSuccess') }}</span>
               <span class="numeric font-semibold text-ink">{{ formatNumber(adminStats.data.value.success_count) }}</span>
             </span>
-            <span v-if="adminView" class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-              <span class="h-3.5 w-0.5 rounded-full bg-danger" />
+            <span v-if="adminView" class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
               <span class="text-muted">{{ t('admin.statErrors') }}</span>
               <span class="numeric font-semibold text-ink">{{ formatNumber(adminStats.data.value.error_count) }}</span>
              </span>
-             <span v-if="adminView" class="inline-flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs">
-               <span class="h-3.5 w-0.5 rounded-full bg-clay" />
+             <span v-if="adminView" class="inline-flex min-h-7 items-center gap-1.5 pr-3 text-xs">
                <span class="text-muted">{{ t('admin.statAvgFirstToken') }}</span>
                <span class="numeric font-semibold text-ink">{{ adminStats.data.value.avg_first_token_ms == null ? t('common.none') : t('admin.firstTokenMs', { value: Math.round(adminStats.data.value.avg_first_token_ms) }) }}</span>
             </span>
@@ -541,6 +537,7 @@ const clientTarget = ref<UsageRow | null>(null)
       <UiAlert v-if="activeUsageError" tone="danger" :title="t('common.loadFailed')">{{ activeUsageError }}</UiAlert>
       <ConsoleUserDataState
         :pending="adminView ? adminUsage.pending.value : pending"
+        :retry="adminView ? adminUsage.refresh : refreshUsage"
         :error="adminView ? adminUsage.error.value : error"
         :empty="!rows.length"
         :rows="6"
@@ -559,7 +556,7 @@ const clientTarget = ref<UsageRow | null>(null)
               <th class="num">{{ t('console.cost') }}</th>
                <th class="num">{{ t('console.firstToken') }}</th>
                <th class="num">{{ t('console.duration') }}</th>
-               <th>{{ t('common.detail') }}</th>
+               <th class="sticky right-0 bg-surface">{{ t('common.detail') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -603,10 +600,10 @@ const clientTarget = ref<UsageRow | null>(null)
               </td>
               <td class="num text-muted">{{ record.first_token_ms == null ? t('common.none') : t('console.firstTokenMs', { value: record.first_token_ms }) }}</td>
                <td class="num text-muted">{{ t('console.durationMs', { value: record.duration_ms }) }}</td>
-              <td>
+              <td class="sticky right-0 bg-surface">
                 <button
                   type="button"
-                  class="group flex max-w-48 items-center gap-1 text-left text-[13px] text-ink"
+                  class="group flex max-w-20 sm:max-w-36 items-center gap-1 text-left text-[13px] text-ink"
                   :title="t('common.detail')"
                   @click="clientTarget = record"
                 >
@@ -632,7 +629,7 @@ const clientTarget = ref<UsageRow | null>(null)
       </ConsoleUserDataState>
     </div>
 
-    <UiDialog v-model:open="clientTarget" :title="t('console.requestDetail')">
+    <UiDialog :open="Boolean(clientTarget)" :title="t('console.requestDetail')" @update:open="value => { if (!value) clientTarget = null }">
       <div class="space-y-4 text-sm">
         <div class="space-y-1.5">
           <div v-if="adminView">
@@ -642,6 +639,14 @@ const clientTarget = ref<UsageRow | null>(null)
           <div>
             <div class="mb-1 text-xs text-muted">{{ t('console.requestId') }}</div>
             <div class="break-all font-mono text-[13px] text-ink">{{ clientTarget?.request_id || '-' }}</div>
+          </div>
+          <div>
+            <div class="mb-1 text-xs text-muted">{{ t('console.requestPath') }}</div>
+            <div class="break-all font-mono text-[13px] text-ink">{{ clientTarget?.request_path || '-' }}</div>
+          </div>
+          <div>
+            <div class="mb-1 text-xs text-muted">{{ t('console.upstreamPathLabel') }}</div>
+            <div class="break-all font-mono text-[13px] text-ink">{{ clientTarget?.upstream_path || '-' }}</div>
           </div>
           <div>
             <div class="mb-1 text-xs text-muted">{{ t('console.keyUsed') }}</div>

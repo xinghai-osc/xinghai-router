@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { SearchX } from 'lucide-vue-next'
+import { GitCompareArrows, SearchX, X } from 'lucide-vue-next'
 import {
   extractVendors, filterAndSort, FILTER_ALL, PAGE_SIZE, squareModelKey,
   type ContextBucket, type Modality, type SortOption, type SquareModel, type TokenUnit, type ViewMode,
@@ -27,6 +27,9 @@ const view = ref<ViewMode>('card')
 const unit = ref<TokenUnit>('M')
 const compareMode = ref(false)
 const comparedKeys = ref<string[]>([])
+const compareOpen = ref(false)
+const filtersOpen = ref(false)
+const { toast } = useToast()
 const page = ref(1)
 
 const toolbar = ref<{ focusSearch: () => void } | null>(null)
@@ -42,7 +45,9 @@ const detailOpen = ref(false)
 const selected = ref<SquareModel | null>(null)
 
 const vendors = computed(() => extractVendors(models.value))
-const comparedModels = computed(() => models.value.filter(model => comparedKeys.value.includes(squareModelKey(model))))
+const comparedModels = computed(() => comparedKeys.value.flatMap(key => models.value.filter(model => squareModelKey(model) === key)))
+const filterCount = computed(() => Number(vendor.value !== FILTER_ALL) + Number(group.value !== FILTER_ALL)
+  + inputModalities.value.length + outputModalities.value.length + contextBuckets.value.length)
 
 const filtered = computed(() => filterAndSort(models.value, {
   search: search.value,
@@ -54,8 +59,7 @@ const filtered = computed(() => filterAndSort(models.value, {
   contextBuckets: contextBuckets.value,
 }))
 
-const filtersActive = computed(() =>
-  Boolean(search.value.trim()) || vendor.value !== FILTER_ALL || group.value !== FILTER_ALL || inputModalities.value.length > 0 || outputModalities.value.length > 0 || contextBuckets.value.length > 0)
+const filtersActive = computed(() => Boolean(search.value.trim()) || filterCount.value > 0)
 const metadataAvailability = computed(() => ({
   input: models.value.some(model => model.input_modalities?.length),
   output: models.value.some(model => model.output_modalities?.length),
@@ -66,7 +70,7 @@ const featuredModel = computed(() => {
   const configured = settings.value.featured_model.trim()
   return models.value.find(model => model.model === configured) ?? filtered.value[0]
 })
-const promoEligible = computed(() => view.value === 'card' && !filtersActive.value && Boolean(featuredModel.value))
+const promoEligible = computed(() => view.value === 'card' && !compareMode.value && !filtersActive.value && Boolean(featuredModel.value))
 const promoVisible = computed(() => page.value === 1 && promoEligible.value)
 const listedModels = computed(() => {
   if (!promoEligible.value || !featuredModel.value) return filtered.value
@@ -157,11 +161,16 @@ watch(() => route.query, () => {
 }, { deep: true })
 watch(page, (next, previous) => {
   if (!pageReady.value || next === previous || !import.meta.client) return
-  resultsAnchor.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  resultsAnchor.value?.scrollIntoView({ block: 'start' })
 })
-watch(filtered, () => {
-  const visible = new Set(filtered.value.map(model => squareModelKey(model)))
+watch(models, () => {
+  const visible = new Set(models.value.map(model => squareModelKey(model)))
   comparedKeys.value = comparedKeys.value.filter(key => visible.has(key))
+})
+
+watch(comparedModels, (next) => { if (next.length < 2) compareOpen.value = false })
+watch(compareMode, (enabled) => {
+  if (!enabled) comparedKeys.value = []
 })
 
 function resetFilters() {
@@ -185,7 +194,10 @@ function toggleCompare(model: SquareModel) {
     comparedKeys.value = comparedKeys.value.filter(item => item !== key)
     return
   }
-  if (comparedKeys.value.length >= 3) return
+  if (comparedKeys.value.length >= 3) {
+    toast.error(t('site.sqCompareLimit'))
+    return
+  }
   comparedKeys.value = [...comparedKeys.value, key]
 }
 
@@ -206,7 +218,8 @@ function syncDetailFromQuery() {
     selected.value = null
     return
   }
-  const match = models.value.find(item => item.model === modelName)
+  const match = models.value.find(item => item.model === modelName && item.vendor_name === vendor.value)
+    ?? models.value.find(item => item.model === modelName)
   if (!match) {
     detailOpen.value = false
     selected.value = null
@@ -223,9 +236,13 @@ watch([loaded, models], ([isLoaded]) => {
 
 watch(() => route.query.model, syncDetailFromQuery)
 
+function readPreference(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
 onMounted(async () => {
-  const storedView = localStorage.getItem(VIEW_PREF_KEY)
-  const storedUnit = localStorage.getItem(UNIT_PREF_KEY)
+  const storedView = readPreference(VIEW_PREF_KEY)
+  const storedUnit = readPreference(UNIT_PREF_KEY)
   if (!queryValue('view') && (storedView === 'card' || storedView === 'table')) view.value = storedView
   if (!queryValue('unit') && (storedUnit === 'M' || storedUnit === 'K')) unit.value = storedUnit
   applyQuery()
@@ -238,13 +255,16 @@ onMounted(async () => {
 
 watch([view, unit], () => {
   if (!import.meta.client) return
-  localStorage.setItem(VIEW_PREF_KEY, view.value)
-  localStorage.setItem(UNIT_PREF_KEY, unit.value)
+  try {
+    localStorage.setItem(VIEW_PREF_KEY, view.value)
+    localStorage.setItem(UNIT_PREF_KEY, unit.value)
+  } catch { return }
 })
 
 onMounted(() => {
   const onKeydown = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null
+    if (filtersOpen.value || detailOpen.value || compareOpen.value) return
     if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     if (target?.matches('input, textarea, select, [contenteditable="true"]')) return
     event.preventDefault()
@@ -257,54 +277,66 @@ onMounted(() => {
 
 <template>
   <div>
-    <section class="shell !max-w-[120rem] border-b border-line pt-8 pb-5 sm:pt-10 sm:pb-6 md:pt-12 md:pb-7">
-      <div class="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-        <div class="min-w-0 xl:flex-1">
-          <div class="flex items-baseline gap-2.5">
-            <h1 class="text-2xl font-semibold tracking-tight text-ink md:text-3xl">{{ t('site.sqTitle') }}</h1>
-            <span class="numeric text-xs text-faint">{{ t('site.sqResultCount', { count: models.length }) }}</span>
-          </div>
-          <p class="mt-2 max-w-2xl text-[13px] text-muted">{{ t('site.sqLead') }}</p>
+    <section class="shell !max-w-[104rem] pt-9 pb-5 md:pt-12 md:pb-6">
+      <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="display text-3xl text-ink md:text-4xl">{{ t('site.sqTitle') }}</h1>
+          <p class="mt-2 max-w-2xl text-sm leading-6 text-muted">{{ t('site.sqLead') }}</p>
         </div>
-        <MarketplaceToolbar
-          ref="toolbar"
-          v-model:search="search"
-          v-model:sort-by="sortBy"
-          v-model:view="view"
-          v-model:unit="unit"
-          v-model:compare-mode="compareMode"
-          :compare-count="comparedModels.length"
-          class="xl:max-w-[52rem] xl:flex-1"
-        />
+        <UiButton to="/performance" variant="secondary">{{ t('site.sqPerformancePageTitle') }}</UiButton>
       </div>
+      <MarketplaceToolbar
+        ref="toolbar"
+        v-model:search="search"
+        v-model:sort-by="sortBy"
+        v-model:view="view"
+        v-model:unit="unit"
+        v-model:compare-mode="compareMode"
+        :compare-count="comparedModels.length"
+        :filter-count="filterCount"
+        @filters="filtersOpen = true"
+      />
     </section>
 
-    <section class="shell !max-w-[120rem] pb-20 pt-4 sm:pt-5 md:pb-24 md:pt-6">
-      <div class="grid items-start gap-5 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8 xl:grid-cols-[15rem_minmax(0,1fr)] xl:gap-10">
+    <section class="shell !max-w-[104rem] pb-20 md:pb-24">
+      <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
         <MarketplaceFilterSidebar
-            v-model:vendor="vendor"
-            v-model:group="group"
-            v-model:input-modalities="inputModalities"
-            v-model:output-modalities="outputModalities"
-            v-model:context-buckets="contextBuckets"
-            :vendors="vendors"
-            :groups="groups"
-            :metadata-availability="metadataAvailability"
-            @clear="resetFilters"
-          />
+          v-model:open="filtersOpen"
+          v-model:vendor="vendor"
+          v-model:group="group"
+          v-model:input-modalities="inputModalities"
+          v-model:output-modalities="outputModalities"
+          v-model:context-buckets="contextBuckets"
+          :vendors="vendors"
+          :groups="groups"
+          :metadata-availability="metadataAvailability"
+          :result-count="filtered.length"
+        />
 
-        <div ref="resultsAnchor" class="w-full min-w-0 scroll-mt-28 lg:flex-1">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p class="text-sm font-medium text-ink">{{ t('site.sqResultsTitle') }}</p>
-              <p class="mt-0.5 text-2xs text-faint">{{ unitHint }}</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <span v-if="comparedModels.length" class="rounded-control bg-clay-soft px-2.5 py-1 text-2xs text-clay">
-                {{ t('site.sqCompareSelected', { count: comparedModels.length }) }}
-              </span>
-              <UiButton v-if="filtersActive" variant="ghost" size="sm" @click="resetFilters">{{ t('site.sqReset') }}</UiButton>
-            </div>
+        <div ref="resultsAnchor" class="min-w-0 scroll-mt-24 lg:col-start-2">
+          <div class="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 aria-live="polite" class="text-sm font-semibold text-ink">
+              {{ loaded && !error ? t('site.sqResultCount', { count: filtered.length }) : t('site.sqResultsTitle') }}
+            </h2>
+            <p class="text-xs text-muted">{{ unitHint }}</p>
+            <UiButton v-if="filtersActive" variant="link" size="sm" class="ml-auto" @click="resetFilters">{{ t('site.sqReset') }}</UiButton>
+          </div>
+          <div v-if="compareMode" class="sticky top-20 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-card border border-clay/40 bg-surface p-3" role="region" :aria-label="t('site.sqCompareTitle')">
+            <span aria-live="polite" class="text-xs font-medium text-muted">{{ comparedModels.length ? t('site.sqCompareSelected', { count: comparedModels.length }) : t('site.sqCompareHint') }}</span>
+            <button
+              v-for="model in comparedModels"
+              :key="squareModelKey(model)"
+              type="button"
+              class="inline-flex min-h-8 max-w-40 items-center gap-1 rounded-control bg-clay-soft px-2 text-xs text-clay hover:text-ink"
+              :aria-label="t('site.sqCompareRemove', { model: model.model })"
+              @click="toggleCompare(model)"
+            >
+              <span class="truncate">{{ model.model }}</span><X class="size-3 shrink-0" aria-hidden="true" />
+            </button>
+            <UiButton class="ml-auto" size="sm" :disabled="comparedModels.length < 2" @click="compareOpen = true">
+              <GitCompareArrows class="size-4" aria-hidden="true" />{{ t('site.sqCompareNow') }}
+            </UiButton>
+            <UiButton variant="ghost" size="icon" :aria-label="t('site.sqCompareExit')" @click="compareMode = false"><X class="size-4" aria-hidden="true" /></UiButton>
           </div>
 
           <UiAlert v-if="error" tone="danger" :title="t('site.sqErrorTitle')" class="mt-5">
@@ -314,8 +346,8 @@ onMounted(() => {
             </UiButton>
           </UiAlert>
 
-          <div v-else-if="!loaded" class="mt-5 grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            <div v-for="index in 8" :key="index" class="min-h-[350px] rounded-card border border-line bg-surface p-5">
+          <div v-else-if="!loaded" class="mt-3 grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            <div v-for="index in 8" :key="index" class="min-h-72 rounded-card border border-line bg-surface p-5">
               <UiSkeleton :rows="7" />
             </div>
           </div>
@@ -338,7 +370,7 @@ onMounted(() => {
           </UiEmptyState>
 
           <template v-else>
-            <div v-if="view === 'card'" class="mt-5 grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            <div v-if="view === 'card'" class="mt-3 grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
               <MarketplacePromoBanner v-if="promoVisible" :model="featuredModel" :copy="featuredCopy" @select="openDetail" />
               <MarketplaceModelCard
                 v-for="model in paged"
@@ -354,18 +386,26 @@ onMounted(() => {
             </div>
 
             <div v-else class="mt-5">
-              <MarketplaceModelTable :models="paged" :group="group" :unit="unit" @select="openDetail" />
+              <MarketplaceModelTable
+                :models="paged"
+                :group="group"
+                :unit="unit"
+                :compare-mode="compareMode"
+                :compared-keys="comparedKeys"
+                @toggle-compare="toggleCompare"
+                @select="openDetail"
+              />
             </div>
 
-            <div class="mt-8 flex flex-wrap items-center justify-between gap-3">
-              <span v-if="totalPages <= 1" class="text-2xs text-faint">{{ t('site.sqResultCount', { count: listedModels.length }) }}</span>
-              <MarketplacePagination v-model="page" :total-pages="totalPages" :total="listedModels.length" />
-            </div>
+            <MarketplacePagination v-model="page" class="mt-6" :total-pages="totalPages" :total="filtered.length" />
           </template>
         </div>
       </div>
     </section>
 
+    <UiDialog v-model:open="compareOpen" :title="t('site.sqCompareTitle')" :description="unitHint" size="lg">
+      <MarketplaceComparison v-if="compareOpen" :models="comparedModels" :group="group" :unit="unit" />
+    </UiDialog>
     <LazyMarketplaceModelDialog v-if="detailOpen" v-model:open="detailOpen" :model="selected" :unit="unit" />
   </div>
 </template>

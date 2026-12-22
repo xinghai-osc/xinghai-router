@@ -61,7 +61,7 @@ const vendors = computed(() => {
           :key="vendor.name"
           class="group min-w-0 rounded-card border border-line bg-surface p-6 transition-colors duration-150 ease-out hover:border-clay/35"
         >
-          <header class="flex items-center gap-3">
+          <NuxtLink :to="{ path: '/models', query: { vendor: vendor.name } }" class="flex items-center gap-3 rounded-control hover:text-clay">
             <span class="transition-transform duration-150 ease-out group-hover:scale-105">
               <SiteVendorMark :name="vendor.name" :slug="vendor.slug" />
             </span>
@@ -69,14 +69,17 @@ const vendors = computed(() => {
               <p class="truncate text-sm font-semibold text-ink">{{ vendor.name }}</p>
               <p class="numeric text-2xs text-faint">{{ t('site.wallModelCount', { count: vendor.count }) }}</p>
             </div>
-          </header>
+            <ArrowRight class="ml-auto size-4 shrink-0 text-clay" aria-hidden="true" />
+          </NuxtLink>
 
-          <ul class="mt-5 space-y-2 border-t border-line pt-4">
-            <li
-              v-for="model in vendor.models"
-              :key="squareModelKey(model)"
-              class="truncate font-mono text-[12.5px] text-muted transition-colors duration-150 group-hover:text-ink"
-            >{{ model.model }}</li>
+          <ul class="mt-4 border-t border-line pt-2">
+            <li v-for="model in vendor.models" :key="squareModelKey(model)">
+              <NuxtLink
+                :to="{ path: '/models', query: { vendor: vendor.name, model: model.model } }"
+                class="block truncate rounded-control py-2 font-mono text-[13px] text-muted transition-colors duration-150 ease-out hover:text-clay"
+                :aria-label="t('site.sqOpenDetail', { model: model.model })"
+              >{{ model.model }}</NuxtLink>
+            </li>
           </ul>
         </article>
       </div>

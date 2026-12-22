@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { Server, KeyRound, Play, ArrowRightLeft, BarChart3, X, ListChecks, SortAsc, Eye, EyeOff, Sparkles, Cpu, Moon, SquareTerminal, Hexagon, Brain, Plug, WalletCards, Copy, Command, ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { MoreHorizontal, Server, KeyRound, Play, ArrowRightLeft, BarChart3, X, ListChecks, SortAsc, Eye, EyeOff, Sparkles, Cpu, Moon, SquareTerminal, Hexagon, Brain, Plug, WalletCards, Copy, Command, ChevronDown, ChevronRight } from 'lucide-vue-next'
 import { endpoints, type Channel, type ChannelForm, type ChannelKey, type ChannelKeyTestResult, type ChannelQuota, type ChannelQuotaForm, type ChannelTestResult, type ChannelUsageStats, type ChannelUsageWindow, type Group, type ModelRoute, type ModelRouteForm, type SubscriptionProduct } from '~/src/api'
 import { formatCompact, formatNumber, formatMoney, formatDateTime } from '~/src/format'
 
@@ -70,6 +70,15 @@ const selected = ref<Set<string>>(new Set())
 const batchMode = ref(false)
 const idSort = ref(false)
 const sensitiveVisible = ref(true)
+
+const filtersActive = computed(() => Boolean(search.value || modelFilter.value || [statusFilter.value, typeFilter.value, groupFilter.value].some(value => value !== 'all')))
+function resetFilters() {
+  search.value = ''
+  modelFilter.value = ''
+  statusFilter.value = 'all'
+  typeFilter.value = 'all'
+  groupFilter.value = 'all'
+}
 
 const STATUS_OPTIONS = computed(() => [
   { value: 'all', label: t('common.all') },
@@ -285,12 +294,16 @@ const form = reactive({
   delete_fields: '',
   set_fields: '',
   ua_pool: '',
+  proxy_url: '',
+  proxy_username: '',
+  proxy_password: '',
 })
 
 const keyDraft = ref('')
 const keyInputError = ref('')
 const keyChips = computed(() => parseApiKeys(form.api_keys))
 const savedKeyCount = computed(() => channels.data.value.data.find(channel => channel.id === editingId.value)?.key_count ?? 0)
+const savedProxyPassword = computed(() => channels.data.value.data.find(channel => channel.id === editingId.value)?.has_proxy_password ?? false)
 
 function addKey() {
   keyInputError.value = ''
@@ -478,6 +491,9 @@ function openCreate() {
   form.delete_fields = ''
   form.set_fields = ''
   form.ua_pool = ''
+  form.proxy_url = ''
+  form.proxy_username = ''
+  form.proxy_password = ''
   dialogOpen.value = true
 }
 
@@ -505,6 +521,9 @@ function openEdit(channel: Channel) {
   const setFields = channel.request_overrides?.set ?? {}
   form.set_fields = Object.keys(setFields).length ? JSON.stringify(setFields, null, 2) : ''
   form.ua_pool = (channel.ua_pool ?? []).join('\n')
+  form.proxy_url = channel.proxy_url ?? ''
+  form.proxy_username = channel.proxy_username ?? ''
+  form.proxy_password = ''
   dialogOpen.value = true
 }
 
@@ -582,6 +601,23 @@ function validateBaseUrl(value: string): string {
   return ''
 }
 
+function validateProxyUrl(value: string): string {
+  if (!value) return ''
+  if (new TextEncoder().encode(value).length > 2048) return t('admin.proxyUrlInvalid')
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return t('admin.proxyUrlInvalid')
+  }
+  if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(parsed.protocol)) return t('admin.proxyUrlInvalid')
+  if (parsed.username || parsed.password) return t('admin.proxyUrlCredentials')
+  if (!parsed.port) return t('admin.proxyUrlPort')
+  if (parsed.pathname !== '' && parsed.pathname !== '/') return t('admin.proxyUrlInvalid')
+  if (parsed.search || parsed.hash) return t('admin.proxyUrlInvalid')
+  return ''
+}
+
 async function fetchModels() {
   if (keyDraft.value.trim()) addKey()
   if (keyInputError.value) { formError.value = keyInputError.value; return }
@@ -594,7 +630,7 @@ async function fetchModels() {
 
   fetching.value = true
   try {
-    const result = await endpoints.fetchChannelModels(baseUrl, apiKey, form.upstream_format, form.provider)
+    const result = await endpoints.fetchChannelModels(baseUrl, apiKey, form.upstream_format, form.provider, form.proxy_url.trim(), form.proxy_username.trim(), form.proxy_password, editingId.value || undefined)
     form.models = result.models.join('\n')
     toast.success(t('admin.fetchModelsDone', { count: result.models.length }))
   } catch (cause) {
@@ -614,6 +650,24 @@ async function save() {
   const baseUrl = form.base_url.trim().replace(/\/+$/, '')
   const urlError = validateBaseUrl(baseUrl)
   if (urlError) { formError.value = urlError; return }
+
+  const proxyUrl = form.proxy_url.trim()
+  const proxyUrlError = validateProxyUrl(proxyUrl)
+  if (proxyUrlError) { formError.value = proxyUrlError; return }
+  const proxyUsername = form.proxy_username.trim()
+  const proxyPassword = form.proxy_password
+  if (!proxyUrl && (proxyUsername || proxyPassword)) {
+    formError.value = t('admin.proxyCredentialsRequireUrl')
+    return
+  }
+  if (proxyUrl && !proxyUsername && proxyPassword) {
+    formError.value = t('admin.proxyPasswordNeedsUsername')
+    return
+  }
+  if (proxyUsername.length > 256 || new TextEncoder().encode(proxyPassword).length > 2048) {
+    formError.value = t('admin.proxyCredentialsInvalid')
+    return
+  }
 
   const models = parseModels(form.models)
   if (!models.length) { formError.value = t('admin.modelsRequired'); return }
@@ -682,6 +736,11 @@ async function save() {
     upstream_format: form.upstream_format,
     request_overrides: { delete: overrideFields, set: overrideSet },
     ua_pool: uaPool,
+    proxy_url: proxyUrl,
+    proxy_username: proxyUrl ? proxyUsername : '',
+  }
+  if (!editingId.value || proxyPassword) {
+    payload.proxy_password = proxyPassword
   }
   if (form.user_email.trim()) {
     payload.user_email = form.user_email.trim()
@@ -1030,29 +1089,29 @@ function quotaUsageForWindow(window: string) {
   <div v-else class="space-y-4">
     <ConsoleOpsPageHeader :lead="t('admin.channelsLead')">
       <template #actions>
-        <div class="hidden items-center gap-2 rounded-control border border-line px-3 py-1.5 sm:flex">
+        <div v-if="canManage" class="flex items-center gap-2 py-1 pr-2">
           <ListChecks class="size-4 text-muted" />
           <label for="channel-batch-mode" class="cursor-pointer text-sm text-ink">{{ t('admin.batchOps') }}</label>
           <UiSwitch id="channel-batch-mode" v-model="batchMode" />
         </div>
 
-        <div class="hidden items-center gap-2 rounded-control border border-line px-3 py-1.5 sm:flex">
+        <div class="flex items-center gap-2 py-1 pr-2">
           <SortAsc class="size-4 text-muted" />
           <label for="channel-id-sort" class="cursor-pointer text-sm text-ink">{{ t('admin.idSort') }}</label>
           <UiSwitch id="channel-id-sort" v-model="idSort" />
         </div>
 
-        <UiButton variant="secondary" size="sm" @click="channels.refresh()">{{ t('common.refresh') }}</UiButton>
+        <UiButton variant="secondary" size="sm" :loading="channels.pending.value" @click="channels.refresh()">{{ t('common.refresh') }}</UiButton>
         <UiButton v-if="canManage" size="sm" @click="openCreate">{{ t('admin.createChannel') }}</UiButton>
       </template>
     </ConsoleOpsPageHeader>
 
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-end gap-2 rounded-card border border-line bg-surface p-3">
       <ConsoleOpsSearch v-model="search" :placeholder="t('admin.channelsSearchPlaceholder')" />
-      <UiInput v-model="modelFilter" :placeholder="t('admin.channelsModelSearchPlaceholder')" class="w-full sm:w-40" />
-      <div class="w-32"><UiSelect v-model="statusFilter" size="sm" :options="STATUS_OPTIONS" /></div>
-      <div class="w-32"><UiSelect v-model="typeFilter" size="sm" :options="typeOptions" /></div>
-      <div class="w-36"><UiSelect v-model="groupFilter" size="sm" :options="groupFilterOptions" /></div>
+      <UiInput v-model="modelFilter" type="search" :placeholder="t('admin.channelsModelSearchPlaceholder')" :aria-label="t('admin.channelsModelSearchPlaceholder')" class="w-full sm:w-40" />
+      <UiField class="min-w-0 flex-1 basis-28" :label="t('common.status')"><UiSelect v-model="statusFilter" :options="STATUS_OPTIONS" /></UiField>
+      <UiField class="min-w-0 flex-1 basis-28" :label="t('admin.provider')"><UiSelect v-model="typeFilter" :options="typeOptions" /></UiField>
+      <UiField class="min-w-0 flex-1 basis-32" :label="t('admin.groups')"><UiSelect v-model="groupFilter" :options="groupFilterOptions" /></UiField>
       <UiTooltip :content="sensitiveVisible ? t('admin.hideSensitive') : t('admin.showSensitive')">
         <UiButton
           variant="secondary"
@@ -1064,6 +1123,10 @@ function quotaUsageForWindow(window: string) {
           <Eye v-else class="size-4" />
         </UiButton>
       </UiTooltip>
+      <div v-if="filtersActive" class="flex basis-full items-center justify-between gap-2 border-t border-line pt-2">
+        <span class="numeric text-xs text-muted" role="status">{{ !channels.pending.value && !channels.error.value ? t('console.matchesOnPage', { count: filtered.length }) : '' }}</span>
+        <UiButton variant="ghost" size="sm" @click="resetFilters">{{ t('common.reset') }}</UiButton>
+      </div>
     </div>
 
     <UiAlert v-if="!canManage" tone="info">{{ t('admin.readOnlyNotice') }}</UiAlert>
@@ -1071,6 +1134,7 @@ function quotaUsageForWindow(window: string) {
     <ConsoleOpsListState
       :pending="channels.pending.value"
       :error="channels.error.value"
+      :retry="channels.refresh"
       :empty="!channels.data.value.data.length"
       :empty-icon="Server"
       :empty-title="t('admin.channelsEmptyTitle')"
@@ -1087,7 +1151,7 @@ function quotaUsageForWindow(window: string) {
           <UiButton variant="secondary" size="sm" @click="openBatchToggle(false)">{{ t('admin.batchDisable') }}</UiButton>
         </div>
 
-        <UiTable>
+        <UiTable dense>
           <thead>
             <tr>
               <th v-if="batchMode" class="w-10">
@@ -1107,7 +1171,7 @@ function quotaUsageForWindow(window: string) {
               <th>{{ t('admin.responseTime') }}</th>
                <th class="num">{{ t('admin.firstToken') }}</th>
               <th>{{ t('admin.lastTested') }}</th>
-              <th v-if="canManage">{{ t('common.actions') }}</th>
+              <th v-if="canManage" class="sticky right-0 bg-surface text-right">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -1121,6 +1185,9 @@ function quotaUsageForWindow(window: string) {
                   {{ sensitiveVisible ? channel.name : '••••' }}
                   <UiTooltip v-if="channel.auto_disabled" :content="channel.disabled_reason || t('admin.autoDisabled')">
                     <UiBadge tone="warn" dot>{{ t('admin.autoDisabled') }}</UiBadge>
+                  </UiTooltip>
+                  <UiTooltip v-if="channel.proxy_url" :content="sensitiveVisible ? t('admin.proxyConfigured', { url: channel.proxy_url }) : '••••'">
+                    <UiBadge tone="outline">{{ t('admin.proxyBadge') }}</UiBadge>
                   </UiTooltip>
                 </div>
               </td>
@@ -1198,41 +1265,31 @@ function quotaUsageForWindow(window: string) {
                   <span class="text-[13px]">{{ sensitiveVisible ? formatRelativeTime(channel.last_test_time) : '••••' }}</span>
                 </UiTooltip>
               </td>
-              <td v-if="canManage">
-                <div class="flex items-center gap-1">
-                  <UiButton variant="ghost" size="sm" @click="openEdit(channel)">{{ t('common.edit') }}</UiButton>
-                  <UiTooltip :content="t('admin.copyChannel')">
-                    <UiButton variant="ghost" size="sm" :disabled="busy" @click="openCopy(channel)">
-                      <Copy class="h-4 w-4" />
-                    </UiButton>
-                  </UiTooltip>
-                  <UiButton variant="ghost" size="sm" :loading="testingChannelId === channel.id" :disabled="busy" @click="testChannelRow(channel)">
-                    <Play class="h-4 w-4" />
-                  </UiButton>
-                  <UiButton variant="ghost" size="sm" @click="openKeys(channel)">
-                    <KeyRound class="h-4 w-4" />
-                  </UiButton>
-                  <UiButton variant="ghost" size="sm" @click="openRoutes(channel)">
-                    <ArrowRightLeft class="h-4 w-4" />
-                  </UiButton>
-                  <UiButton variant="ghost" size="sm" :loading="balanceChannelId === channel.id" @click="refreshBalance(channel)">
-                    {{ t('admin.refreshChannelBalance') }}
-                  </UiButton>
-                  <UiButton variant="ghost" size="sm" @click="openUsage(channel)">
-                    <BarChart3 class="h-4 w-4" />
-                  </UiButton>
+              <td v-if="canManage" class="sticky right-0 bg-surface text-right">
+                <div class="flex items-center justify-end gap-1">
+                  <UiButton variant="ghost" size="sm" class="hidden sm:inline-flex" @click="openEdit(channel)">{{ t('common.edit') }}</UiButton>
+                  <UiDropdownMenu>
+                    <template #trigger>
+                      <UiButton variant="ghost" size="icon" :aria-label="sensitiveVisible ? `${t('common.actions')} · ${channel.name}` : t('common.actions')" :loading="testingChannelId === channel.id || balanceChannelId === channel.id"><MoreHorizontal class="size-4" /></UiButton>
+                    </template>
+                    <UiDropdownItem v-if="sensitiveVisible" as="label" class="max-w-56 truncate">{{ channel.name }}</UiDropdownItem>
+                    <UiDropdownItem @select="openEdit(channel)">{{ t('common.edit') }}</UiDropdownItem>
+                    <UiDropdownItem :disabled="busy" @select="openCopy(channel)"><Copy class="size-4" />{{ t('admin.copyChannel') }}</UiDropdownItem>
+                    <UiDropdownItem :disabled="busy" @select="testChannelRow(channel)"><Play class="size-4" />{{ t('admin.testChannel') }}</UiDropdownItem>
+                    <UiDropdownItem as="separator" />
+                    <UiDropdownItem @select="openKeys(channel)"><KeyRound class="size-4" />{{ t('admin.channelKey') }}</UiDropdownItem>
+                    <UiDropdownItem @select="openRoutes(channel)"><ArrowRightLeft class="size-4" />{{ t('nav.modelRoutes') }}</UiDropdownItem>
+                    <UiDropdownItem @select="refreshBalance(channel)"><WalletCards class="size-4" />{{ t('admin.refreshChannelBalance') }}</UiDropdownItem>
+                    <UiDropdownItem @select="openUsage(channel)"><BarChart3 class="size-4" />{{ t('admin.channelUsage') }}</UiDropdownItem>
+                  </UiDropdownMenu>
                 </div>
               </td>
             </tr>
           </tbody>
         </UiTable>
 
-        <ConsoleOpsPagination
-          v-model:page="page"
-          v-model:page-size="pageSize"
-          :total="channels.data.value.total"
-        />
       </template>
+      <ConsoleOpsPagination v-model:page="page" v-model:page-size="pageSize" :total="channels.data.value.total" />
     </ConsoleOpsListState>
 
     <UiSlidePanel
@@ -1256,6 +1313,22 @@ function quotaUsageForWindow(window: string) {
 
         <UiField :label="t('admin.baseUrl')" :hint="t('admin.baseUrlHint')" required>
           <UiInput v-model="form.base_url" mono :placeholder="t('admin.baseUrlPlaceholder')" />
+        </UiField>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UiField :label="t('admin.proxyUrl')" :hint="t('admin.proxyUrlHint')">
+            <UiInput v-model="form.proxy_url" mono :placeholder="t('admin.proxyUrlPlaceholder')" />
+          </UiField>
+          <UiField :label="t('admin.proxyUsername')" :hint="t('admin.proxyUsernameHint')">
+            <UiInput v-model="form.proxy_username" mono autocomplete="off" :placeholder="t('admin.proxyUsernamePlaceholder')" />
+          </UiField>
+        </div>
+
+        <UiField
+          :label="t('admin.proxyPassword')"
+          :hint="editingId && savedProxyPassword ? t('admin.proxyPasswordKeepHint') : t('admin.proxyPasswordHint')"
+        >
+          <UiInput v-model="form.proxy_password" type="password" autocomplete="new-password" :placeholder="t('admin.proxyPasswordPlaceholder')" />
         </UiField>
 
         <div class="grid gap-4 sm:grid-cols-2">
