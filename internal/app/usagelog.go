@@ -40,7 +40,7 @@ func queryUsageLogs(r *http.Request, reader usageLogQueryer, window usageRateWin
 		rl.model,rl.status_code,coalesce(rl.prompt_tokens,0),coalesce(rl.completion_tokens,0),coalesce(rl.total_tokens,0),
 		coalesce(ur.cached_prompt_tokens,0),rl.duration_ms,rl.first_token_ms,coalesce(rl.error_code,''),
 		case when rl.error_code is not null or rl.status_code>=400 then rl.error_detail else '' end,
-		rl.client_ip,rl.user_agent,coalesce(ur.cost,0),rl.subscription_covered,rl.created_at,
+		rl.client_ip,rl.user_agent,rl.request_path,rl.upstream_path,coalesce(ur.cost,0),rl.subscription_covered,rl.created_at,
 		coalesce(ur.usage_facts,'{}'::jsonb),coalesce(ur.billing_snapshot,'{}'::jsonb)
 		from (` + pageQuery + `) rl
 		left join users u on u.id=rl.user_id
@@ -73,13 +73,13 @@ func queryUsageLogs(r *http.Request, reader usageLogQueryer, window usageRateWin
 			hasMore = true
 			continue
 		}
-		var requestID, userID, userName, apiKeyID, keyName, channelID, channelName, channelKeyID, channelKeyName, groupID, groupName, model, errorCode, errorDetail, clientIP, userAgent string
+		var requestID, userID, userName, apiKeyID, keyName, channelID, channelName, channelKeyID, channelKeyName, groupID, groupName, model, errorCode, errorDetail, clientIP, userAgent, requestPath, upstreamPath string
 		var statusCode, duration, prompt, completion, totalTokens, cached int
 		var firstTokenMs *int
 		var subscriptionCovered bool
 		var cost, created any
 		var facts, snapshot json.RawMessage
-		if err := rows.Scan(&requestID, &userID, &userName, &apiKeyID, &keyName, &channelID, &channelName, &channelKeyID, &channelKeyName, &groupID, &groupName, &model, &statusCode, &prompt, &completion, &totalTokens, &cached, &duration, &firstTokenMs, &errorCode, &errorDetail, &clientIP, &userAgent, &cost, &subscriptionCovered, &created, &facts, &snapshot); err != nil {
+		if err := rows.Scan(&requestID, &userID, &userName, &apiKeyID, &keyName, &channelID, &channelName, &channelKeyID, &channelKeyName, &groupID, &groupName, &model, &statusCode, &prompt, &completion, &totalTokens, &cached, &duration, &firstTokenMs, &errorCode, &errorDetail, &clientIP, &userAgent, &requestPath, &upstreamPath, &cost, &subscriptionCovered, &created, &facts, &snapshot); err != nil {
 			return nil, fmt.Errorf("scan usage log row: %w", err)
 		}
 		errorDetail = adminErrorDetail(errorDetail)
@@ -107,6 +107,8 @@ func queryUsageLogs(r *http.Request, reader usageLogQueryer, window usageRateWin
 			"error_detail":         errorDetail,
 			"client_ip":            clientIP,
 			"user_agent":           userAgent,
+			"request_path":         requestPath,
+			"upstream_path":        upstreamPath,
 			"cost":                 cost,
 			"subscription":         subscriptionCovered,
 			"created_at":           created,

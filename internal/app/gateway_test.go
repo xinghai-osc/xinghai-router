@@ -276,6 +276,23 @@ func TestFirstGroupAndSortedKeys(t *testing.T) {
 	}
 }
 
+func TestChannelFailureCooldown(t *testing.T) {
+	for _, test := range []struct {
+		failureCount int
+		want         time.Duration
+	}{
+		{0, channelFailureCooldownInitial},
+		{1, channelFailureCooldownInitial},
+		{2, channelFailureCooldownRepeat},
+		{3, channelFailureCooldownMax},
+		{99, channelFailureCooldownMax},
+	} {
+		if got := channelFailureCooldown(test.failureCount); got != test.want {
+			t.Fatalf("failure count %d cooldown = %s, want %s", test.failureCount, got, test.want)
+		}
+	}
+}
+
 func TestInitialKeyIndex(t *testing.T) {
 	keys := []channelKeyCredential{
 		{id: "k1", key: "a", priority: 10},

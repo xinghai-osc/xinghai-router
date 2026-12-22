@@ -71,7 +71,7 @@ func TestTestChannelPayloadByProvider(t *testing.T) {
 			}))
 			defer server.Close()
 			s := &Service{httpClient: server.Client()}
-			status, _, _, err := s.testChannelWithConfig(context.Background(), server.URL, "test-key", tt.provider, "test-model", "", tt.upstreamFormat, nil, time.Second)
+			status, _, _, err := s.testChannelWithConfig(context.Background(), server.URL, "test-key", tt.provider, "test-model", "", tt.upstreamFormat, nil, channelProxy{}, time.Second)
 			if err != nil || status != http.StatusOK {
 				t.Fatalf("testChannel = status %d err %v", status, err)
 			}

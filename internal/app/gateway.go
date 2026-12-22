@@ -14,6 +14,7 @@ import (
 	"math/rand"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -32,7 +33,21 @@ const (
 	// settlementTimeout bounds the detached wallet/log writes that must complete even
 	// after the client has disconnected.
 	settlementTimeout = 15 * time.Second
+
+	channelFailureCooldownInitial = 5 * time.Second
+	channelFailureCooldownRepeat  = 15 * time.Second
+	channelFailureCooldownMax     = 30 * time.Second
 )
+
+func channelFailureCooldown(failureCount int) time.Duration {
+	if failureCount <= 1 {
+		return channelFailureCooldownInitial
+	}
+	if failureCount == 2 {
+		return channelFailureCooldownRepeat
+	}
+	return channelFailureCooldownMax
+}
 
 type channel struct {
 	id                                     int64
@@ -41,6 +56,7 @@ type channel struct {
 	priority, weight, maxConcurrency       int
 	overrides                              channelRequestOverrides
 	uaPool                                 []string
+	proxy                                  channelProxy
 	keys                                   []channelKeyCredential
 	keyIndex                               int
 }
@@ -264,7 +280,7 @@ func rewriteJSONModel(body []byte, model string) []byte {
 }
 
 func rewriteResponsesBody(body []byte, upstreamModel, requestedModel string) []byte {
-	if upstreamModel == "" && !bytes.Contains(body, gatewayExtensionKeyBytes) {
+	if upstreamModel == "" && !bytes.Contains(body, gatewayExtensionKeyBytes) && !bytes.Contains(body, []byte(`"function_call_output"`)) {
 		return body
 	}
 	var payload map[string]any
@@ -280,6 +296,9 @@ func rewriteResponsesBody(body []byte, upstreamModel, requestedModel string) []b
 	}
 	if upstreamModel != "" && upstreamModel != requestedModel {
 		payload["model"] = upstreamModel
+		changed = true
+	}
+	if normalizeResponsesFunctionCallOutputs(payload) {
 		changed = true
 	}
 	if !changed {
@@ -605,6 +624,21 @@ func upstreamFormatOnly(ctx context.Context) string {
 	return format
 }
 
+type upstreamPathKey struct{}
+
+func upstreamPathFromContext(ctx context.Context) string {
+	path, _ := ctx.Value(upstreamPathKey{}).(string)
+	return path
+}
+
+func upstreamRequestPath(rawURL, fallback string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Path == "" {
+		return fallback
+	}
+	return parsed.Path
+}
+
 func channelMatchesUpstreamFormat(required, actual string) bool {
 	if required != "" {
 		return actual == required
@@ -805,12 +839,12 @@ func (s *Service) proxyScannedChat(w http.ResponseWriter, r *http.Request, body 
 	}
 	reliability := s.reliabilitySettings(ctx)
 	requestContext := ctx
-	client := s.httpClient
+	baseClient := s.httpClient
 	if stream {
-		client = s.streamClient
+		baseClient = s.streamClient
 	}
-	if client == nil {
-		client = http.DefaultClient
+	if baseClient == nil {
+		baseClient = http.DefaultClient
 	}
 	accept := "application/json"
 	if mediaOptions.kind == "speech" {
@@ -827,6 +861,7 @@ func (s *Service) proxyScannedChat(w http.ResponseWriter, r *http.Request, body 
 	var lastUpstreamPassthrough bool
 	var lastUpstreamDirectResponses bool
 	var lastUpstreamChannel channel
+	var lastUpstreamPath string
 	var ch channel
 	var selectedDirectResponses bool
 	var selectedPassthrough bool
@@ -1044,6 +1079,8 @@ tryChannels:
 				continue
 			}
 			releaseChannelLease = releaseAttempt
+			ctx = context.WithValue(ctx, upstreamPathKey{}, upstreamRequestPath(upstreamURL, upstreamPath))
+			client := channelProxyClient(baseClient, ch.proxy)
 			resp, err = client.Do(upstreamReq.WithContext(attemptCtx))
 			if err != nil {
 				if code, detail, ok := classifyContextError(err); ok {
@@ -1101,6 +1138,7 @@ tryChannels:
 				lastUpstreamPassthrough = passthrough
 				lastUpstreamDirectResponses = directResponses
 				lastUpstreamChannel = ch
+				lastUpstreamPath = upstreamPathFromContext(ctx)
 				if readErr == nil {
 					failDetail = failureReason + ": " + string(bodyPeek)
 					if reliability.autoDisableStatus(resp.StatusCode) || reliability.autoDisableKeyword(string(bodyPeek)) {
@@ -1138,7 +1176,7 @@ tryChannels:
 		if lastUpstreamStatus != 0 {
 			status := lastUpstreamStatus
 			detail := string(lastUpstreamBody)
-			s.logRequest(ctx, key, lastUpstreamChannel.id, lastUpstreamChannel.keyID, model, status, prompt, 0, prompt, time.Since(started), errorCode(status), adminErrorDetail(detail, lastUpstreamChannel.apiKey))
+			s.logRequest(context.WithValue(ctx, upstreamPathKey{}, lastUpstreamPath), key, lastUpstreamChannel.id, lastUpstreamChannel.keyID, model, status, prompt, 0, prompt, time.Since(started), errorCode(status), adminErrorDetail(detail, lastUpstreamChannel.apiKey))
 			clientBody := lastUpstreamBody
 			if !lastUpstreamDirectResponses && !lastUpstreamPassthrough {
 				clientBody = []byte(s.clientUpstreamError(ctx, detail, reliability))
@@ -1794,9 +1832,10 @@ func (s *Service) channelsForModel(ctx context.Context, key keyContext, model st
 
 func (s *Service) loadChannelsForModel(ctx context.Context, key keyContext, model string) ([]channel, error) {
 	rows, err := s.db.Query(ctx, `select c.id,c.base_url,c.api_key,coalesce(m.priority,c.priority),coalesce(m.weight,c.weight),coalesce(m.upstream_model,''),
-		c.provider,c.upstream_path,c.upstream_format,c.request_overrides,c.ua_pool,coalesce(c.max_concurrency,0)
+		c.provider,c.upstream_path,c.upstream_format,c.request_overrides,c.ua_pool,coalesce(c.max_concurrency,0),
+		c.proxy_url,c.proxy_username,c.proxy_password_encrypted
 		from channels c left join model_routes m on m.channel_id=c.id and m.public_model=$1 and m.enabled
-		where c.enabled and not c.auto_disabled and (not c.shared_data_only or $4) and (c.models ? $1 or m.public_model is not null)
+		where c.enabled and not c.auto_disabled and (c.cooldown_until is null or c.cooldown_until <= now()) and (not c.shared_data_only or $4) and (c.models ? $1 or m.public_model is not null)
 		and (c.user_id=$2 or ($3<>'' and exists(select 1 from channel_groups cg where cg.channel_id=c.id and cg.group_id=nullif($3,'')::uuid))
 			or ($3='' and exists(select 1 from channel_groups cg join user_groups ug on ug.group_id=cg.group_id where cg.channel_id=c.id and ug.user_id=$2)))
 		order by coalesce(m.priority,c.priority) desc, c.priority desc, c.id`, model, key.userID, key.groupID, key.dataUsageEnabled)
@@ -1808,6 +1847,7 @@ func (s *Service) loadChannelsForModel(ctx context.Context, key keyContext, mode
 	type candidate struct {
 		channel   channel
 		encrypted string
+		proxyErr  bool
 	}
 	candidates := make([]candidate, 0)
 	keysByChannel := make(map[int64][]channelKeyCredential)
@@ -1817,7 +1857,8 @@ func (s *Service) loadChannelsForModel(ctx context.Context, key keyContext, mode
 		var ch channel
 		var encrypted string
 		var overrides, uaPool []byte
-		if err := rows.Scan(&ch.id, &ch.baseURL, &encrypted, &ch.priority, &ch.weight, &ch.upstreamModel, &ch.provider, &ch.upstreamPath, &ch.upstreamFormat, &overrides, &uaPool, &ch.maxConcurrency); err != nil {
+		var proxyURL, proxyUsername, proxyPassword string
+		if err := rows.Scan(&ch.id, &ch.baseURL, &encrypted, &ch.priority, &ch.weight, &ch.upstreamModel, &ch.provider, &ch.upstreamPath, &ch.upstreamFormat, &overrides, &uaPool, &ch.maxConcurrency, &proxyURL, &proxyUsername, &proxyPassword); err != nil {
 			return nil, err
 		}
 		if len(overrides) > 0 {
@@ -1826,7 +1867,12 @@ func (s *Service) loadChannelsForModel(ctx context.Context, key keyContext, mode
 		if len(uaPool) > 0 {
 			_ = json.Unmarshal(uaPool, &ch.uaPool)
 		}
-		candidates = append(candidates, candidate{channel: ch, encrypted: encrypted})
+		proxyErr := false
+		ch.proxy, err = s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+		if err != nil {
+			proxyErr = true
+		}
+		candidates = append(candidates, candidate{channel: ch, encrypted: encrypted, proxyErr: proxyErr})
 		if keys, ok, generation := s.channelKeyCache.lookupGeneration(ch.id); ok {
 			keysByChannel[ch.id] = keys
 		} else if _, seen := missingGenerations[ch.id]; !seen {
@@ -1853,6 +1899,10 @@ func (s *Service) loadChannelsForModel(ctx context.Context, key keyContext, mode
 	seed := sha256.Sum256([]byte(requestID(ctx)))
 	for _, item := range candidates {
 		ch := item.channel
+		if item.proxyErr {
+			skipped++
+			continue
+		}
 		keys := keysByChannel[ch.id]
 		if len(keys) > 0 {
 			ch.keys = cloneChannelKeys(keys)
@@ -2050,7 +2100,10 @@ func (s *Service) channelFailed(ctx context.Context, channelID int64, keyID, rea
 			return
 		}
 		var failureCount int
-		err := s.db.QueryRow(taskCtx, `update channels set failure_count=failure_count+1,last_error=$2,last_checked_at=now(),updated_at=now() where id=$1 returning failure_count`, channelID, reason).Scan(&failureCount)
+		err := s.db.QueryRow(taskCtx, `update channels set failure_count=failure_count+1,last_error=$2,last_checked_at=now(),cooldown_until=case when failure_count < 1 then now()+interval '5 seconds' when failure_count < 2 then now()+interval '15 seconds' else now()+interval '30 seconds' end,updated_at=now() where id=$1 returning failure_count`, channelID, reason).Scan(&failureCount)
+		if err == nil {
+			s.invalidateChannels()
+		}
 		if err == nil && failureCount == 3 {
 			go s.testFailedChannel(channelID)
 		}
@@ -2064,9 +2117,15 @@ func (s *Service) testFailedChannel(id int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), healthCheckProbeTimeout)
 	defer cancel()
 	var baseURL, encrypted, provider, testModel, upstreamPath, upstreamFormat string
+	var proxyURL, proxyUsername, proxyPassword string
 	var enabled, autoDisable bool
 	var uaPool []byte
-	if err := s.db.QueryRow(ctx, `select c.base_url,c.api_key,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.enabled,c.ua_pool,ss.auto_disable_failed_channels from channels c cross join site_settings ss where c.id=$1 and ss.id=true`, id).Scan(&baseURL, &encrypted, &provider, &testModel, &upstreamPath, &upstreamFormat, &enabled, &uaPool, &autoDisable); err != nil || !enabled || !autoDisable {
+	if err := s.db.QueryRow(ctx, `select c.base_url,c.api_key,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.enabled,c.ua_pool,c.proxy_url,c.proxy_username,c.proxy_password_encrypted,ss.auto_disable_failed_channels from channels c cross join site_settings ss where c.id=$1 and ss.id=true`, id).Scan(&baseURL, &encrypted, &provider, &testModel, &upstreamPath, &upstreamFormat, &enabled, &uaPool, &proxyURL, &proxyUsername, &proxyPassword, &autoDisable); err != nil || !enabled || !autoDisable {
+		return
+	}
+	proxy, proxyErr := s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+	if proxyErr != nil {
+		s.disableFailedChannel(ctx, id, "", "credential_decryption_failed")
 		return
 	}
 	seed := sha256.Sum256([]byte(strconv.FormatInt(id, 10) + "test"))
@@ -2075,7 +2134,7 @@ func (s *Service) testFailedChannel(id int64) {
 		s.disableFailedChannel(ctx, id, "", "credential_decryption_failed")
 		return
 	}
-	s.testFailedCredential(ctx, id, "", baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, parsedUAPool(uaPool))
+	s.testFailedCredential(ctx, id, "", baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, parsedUAPool(uaPool), proxy)
 }
 
 // testFailedChannelKey verifies a channel API key that failed repeatedly, so only
@@ -2084,9 +2143,15 @@ func (s *Service) testFailedChannelKey(channelID int64, keyID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), healthCheckProbeTimeout)
 	defer cancel()
 	var baseURL, encrypted, provider, testModel, upstreamPath, upstreamFormat string
+	var proxyURL, proxyUsername, proxyPassword string
 	var enabled, autoDisable bool
 	var uaPool []byte
-	if err := s.db.QueryRow(ctx, `select c.base_url,k.key_encrypted,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.enabled,c.ua_pool,ss.auto_disable_failed_channels from channels c join channel_api_keys k on k.channel_id=c.id cross join site_settings ss where c.id=$1 and k.id=$2 and ss.id=true`, channelID, keyID).Scan(&baseURL, &encrypted, &provider, &testModel, &upstreamPath, &upstreamFormat, &enabled, &uaPool, &autoDisable); err != nil || !enabled || !autoDisable {
+	if err := s.db.QueryRow(ctx, `select c.base_url,k.key_encrypted,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.enabled,c.ua_pool,c.proxy_url,c.proxy_username,c.proxy_password_encrypted,ss.auto_disable_failed_channels from channels c join channel_api_keys k on k.channel_id=c.id cross join site_settings ss where c.id=$1 and k.id=$2 and ss.id=true`, channelID, keyID).Scan(&baseURL, &encrypted, &provider, &testModel, &upstreamPath, &upstreamFormat, &enabled, &uaPool, &proxyURL, &proxyUsername, &proxyPassword, &autoDisable); err != nil || !enabled || !autoDisable {
+		return
+	}
+	proxy, proxyErr := s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+	if proxyErr != nil {
+		s.disableFailedChannel(ctx, channelID, keyID, "credential_decryption_failed")
 		return
 	}
 	apiKey, err := channelKeyValue(s.cfg.EncryptionKey, encrypted)
@@ -2094,15 +2159,15 @@ func (s *Service) testFailedChannelKey(channelID int64, keyID string) {
 		s.disableFailedChannel(ctx, channelID, keyID, "credential_decryption_failed")
 		return
 	}
-	s.testFailedCredential(ctx, channelID, keyID, baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, parsedUAPool(uaPool))
+	s.testFailedCredential(ctx, channelID, keyID, baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, parsedUAPool(uaPool), proxy)
 }
 
 // testFailedCredential probes a channel credential three times using its configured
 // health-check request. Success clears the failure bookkeeping for the channel or key;
 // three failed attempts auto-disable the credential.
-func (s *Service) testFailedCredential(ctx context.Context, channelID int64, keyID, baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat string, uaPool []string) {
+func (s *Service) testFailedCredential(ctx context.Context, channelID int64, keyID, baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat string, uaPool []string, proxy channelProxy) {
 	for attempt := 0; attempt < 3; attempt++ {
-		status, _, _, err := s.testChannelWithConfig(ctx, baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, uaPool, healthCheckProbeTimeout)
+		status, _, _, err := s.testChannelWithConfig(ctx, baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, uaPool, proxy, healthCheckProbeTimeout)
 		if err == nil && status >= 200 && status < 300 {
 			if keyID != "" {
 				_, _ = s.db.Exec(ctx, `update channel_api_keys set failure_count=0,last_error=null,last_checked_at=now() where id=$1 and channel_id=$2 and enabled`, keyID, channelID)
@@ -2396,6 +2461,8 @@ func (s *Service) logRequest(ctx context.Context, key keyContext, channelID int6
 	}
 	id, _ := randomID()
 	info := clientInfoFromContext(ctx)
+	requestPath := truncateRunes(info.path, 2048)
+	upstreamPath := truncateRunes(upstreamPathFromContext(ctx), 2048)
 	detail = adminErrorDetail(detail)
 	subscriptionAccess, _ := ctx.Value(subscriptionCoveredKey{}).(subscriptionAccess)
 	var firstToken *int
@@ -2404,7 +2471,7 @@ func (s *Service) logRequest(ctx context.Context, key keyContext, channelID int6
 	}
 	logCtx, cancel := detach(ctx, settlementTimeout)
 	defer cancel()
-	_, err := s.db.Exec(logCtx, `insert into request_logs(id,request_id,user_id,api_key_id,channel_id,channel_key_id,group_id,model,status_code,prompt_tokens,completion_tokens,total_tokens,duration_ms,first_token_ms,error_code,client_ip,user_agent,error_detail,subscription_covered) values($1::uuid,$2::text,$3::bigint,$4::uuid,nullif($5,0),nullif($6,'')::uuid,nullif($7,'')::uuid,$8,$9::int,$10::int,$11::int,$12::int,$13::int,$14::int,nullif($15,''),$16,$17,$18,$19)`, id, requestID(ctx), key.userID, key.keyID, channelID, channelKeyID, key.groupID, model, status, prompt, completion, total, d.Milliseconds(), firstToken, errorCode, info.ip, info.userAgent, detail, subscriptionAccess.Covered)
+	_, err := s.db.Exec(logCtx, `insert into request_logs(id,request_id,user_id,api_key_id,channel_id,channel_key_id,group_id,model,status_code,prompt_tokens,completion_tokens,total_tokens,duration_ms,first_token_ms,error_code,client_ip,user_agent,error_detail,subscription_covered,request_path,upstream_path) values($1::uuid,$2::text,$3::bigint,$4::uuid,nullif($5,0),nullif($6,'')::uuid,nullif($7,'')::uuid,$8,$9::int,$10::int,$11::int,$12::int,$13::int,$14::int,nullif($15,''),$16,$17,$18,$19,$20,$21)`, id, requestID(ctx), key.userID, key.keyID, channelID, channelKeyID, key.groupID, model, status, prompt, completion, total, d.Milliseconds(), firstToken, errorCode, info.ip, info.userAgent, detail, subscriptionAccess.Covered, requestPath, upstreamPath)
 	if err != nil {
 		log.Printf("logRequest failed: %v", err)
 	}

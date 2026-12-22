@@ -207,6 +207,8 @@ function normalizeRow(log: UsageLog): UsageRow {
     created_at: log.created_at,
     client_ip: log.client_ip,
     user_agent: log.user_agent,
+    request_path: log.request_path,
+    upstream_path: log.upstream_path,
     error: log.error_detail,
     key_name: log.key_name,
     subscription: false,
@@ -246,6 +248,8 @@ const activeRows = computed<UsageRow[]>(() => {
       created_at: request.created_at,
       client_ip: '',
       user_agent: '',
+      request_path: '',
+      upstream_path: '',
       error: '',
       key_name: request.key_name,
       subscription: false,
@@ -642,6 +646,14 @@ const clientTarget = ref<UsageRow | null>(null)
           <div>
             <div class="mb-1 text-xs text-muted">{{ t('console.requestId') }}</div>
             <div class="break-all font-mono text-[13px] text-ink">{{ clientTarget?.request_id || '-' }}</div>
+          </div>
+          <div>
+            <div class="mb-1 text-xs text-muted">{{ t('console.requestPath') }}</div>
+            <div class="break-all font-mono text-[13px] text-ink">{{ clientTarget?.request_path || '-' }}</div>
+          </div>
+          <div>
+            <div class="mb-1 text-xs text-muted">{{ t('console.upstreamPathLabel') }}</div>
+            <div class="break-all font-mono text-[13px] text-ink">{{ clientTarget?.upstream_path || '-' }}</div>
           </div>
           <div>
             <div class="mb-1 text-xs text-muted">{{ t('console.keyUsed') }}</div>

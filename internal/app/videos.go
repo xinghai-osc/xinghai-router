@@ -161,10 +161,16 @@ func (s *Service) proxyVideoTask(w http.ResponseWriter, r *http.Request, content
 	}()
 	fail := func(n int, c, message string) { status, code, detail = n, c, message; writeError(w, n, c, message) }
 	var stored, currentBase string
-	err = s.db.QueryRow(ctx, `select c.base_url,case when $2='' then c.api_key else k.key_encrypted end,coalesce(c.max_concurrency,0) from channels c left join channel_api_keys k on k.channel_id=c.id and k.id=nullif($2,'')::uuid and k.enabled where c.id=$1 and c.enabled and not c.auto_disabled and ($2='' or k.id is not null)`, ch.id, ch.keyID).Scan(&currentBase, &stored, &ch.maxConcurrency)
+	var proxyURL, proxyUsername, proxyPassword string
+	err = s.db.QueryRow(ctx, `select c.base_url,case when $2='' then c.api_key else k.key_encrypted end,coalesce(c.max_concurrency,0),c.proxy_url,c.proxy_username,c.proxy_password_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id and k.id=nullif($2,'')::uuid and k.enabled where c.id=$1 and c.enabled and not c.auto_disabled and ($2='' or k.id is not null)`, ch.id, ch.keyID).Scan(&currentBase, &stored, &ch.maxConcurrency, &proxyURL, &proxyUsername, &proxyPassword)
 	if err != nil {
 		ch.id, ch.keyID = 0, ""
 		fail(503, "video_channel_unavailable", "original video channel or credential unavailable")
+		return
+	}
+	ch.proxy, err = s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+	if err != nil {
+		fail(503, "credential_unavailable", "original video channel proxy credential unavailable")
 		return
 	}
 	currentBase, err = videoBaseURL(currentBase)
@@ -219,6 +225,7 @@ func (s *Service) proxyVideoTask(w http.ResponseWriter, r *http.Request, content
 			endpoint = base + minimaxVideoPath + "/" + upstreamID
 		}
 	}
+	ctx = context.WithValue(ctx, upstreamPathKey{}, upstreamRequestPath(endpoint, r.URL.Path))
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 	if err != nil {
 		fail(503, "video_channel_unavailable", "invalid original video upstream")
@@ -234,7 +241,7 @@ func (s *Service) proxyVideoTask(w http.ResponseWriter, r *http.Request, content
 			}
 		}
 	}
-	client := clientWithTimeout(s.streamClient, timeout)
+	client := clientWithTimeout(channelProxyClient(s.streamClient, ch.proxy), timeout)
 	client.CheckRedirect = checkUpstreamRedirect
 	resp, err := client.Do(req)
 	if err != nil {
@@ -263,7 +270,7 @@ func (s *Service) proxyVideoTask(w http.ResponseWriter, r *http.Request, content
 		return
 	}
 	if ch.provider == "minimax" {
-		status, err = s.writeMiniMaxVideoTask(w, r, resp, id, upstreamID, model, content)
+		status, err = s.writeMiniMaxVideoTask(w, r, resp, id, upstreamID, model, content, ch.proxy)
 		if err != nil {
 			code, detail = "invalid_video_response", err.Error()
 			if status == 0 {

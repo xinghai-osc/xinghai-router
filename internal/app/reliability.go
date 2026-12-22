@@ -387,10 +387,10 @@ func (s *Service) disableChannelIfKeyless(ctx context.Context, channelID int64, 
 // testModel is set it issues a real completion with that model; otherwise it
 // falls back to GET /v1/models.
 func (s *Service) testChannel(ctx context.Context, baseURL, apiKey, provider, testModel string, uaPool []string, timeout time.Duration) (int, []byte, time.Duration, error) {
-	return s.testChannelWithConfig(ctx, baseURL, apiKey, provider, testModel, "", "", uaPool, timeout)
+	return s.testChannelWithConfig(ctx, baseURL, apiKey, provider, testModel, "", "", uaPool, channelProxy{}, timeout)
 }
 
-func (s *Service) testChannelWithConfig(ctx context.Context, baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat string, uaPool []string, timeout time.Duration) (int, []byte, time.Duration, error) {
+func (s *Service) testChannelWithConfig(ctx context.Context, baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat string, uaPool []string, proxy channelProxy, timeout time.Duration) (int, []byte, time.Duration, error) {
 	upstreamPath = channelUpstreamPath(provider, upstreamPath)
 	if timeout <= 0 {
 		timeout = healthCheckProbeTimeout
@@ -467,7 +467,7 @@ func (s *Service) testChannelWithConfig(ctx context.Context, baseURL, apiKey, pr
 		request.Header.Set("User-Agent", ua)
 	}
 	started := time.Now()
-	response, err := clientWithTimeout(s.httpClient, timeout).Do(request)
+	response, err := clientWithTimeout(channelProxyClient(s.httpClient, proxy), timeout).Do(request)
 	latency := time.Since(started)
 	if err != nil {
 		return 0, nil, latency, err
@@ -494,25 +494,25 @@ func (s *Service) runHealthChecks(ctx context.Context) {
 	if settings.HealthCheckMode == "scheduled_all" {
 		// Scheduled full tests only probe channels not manually disabled and
 		// only their enabled keys.
-		query = `select c.id,c.base_url,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.ua_pool,k.id,k.key_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id and k.enabled where c.enabled and not c.auto_disabled order by c.id,k.priority,k.created_at`
+		query = `select c.id,c.base_url,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.ua_pool,c.proxy_url,c.proxy_username,c.proxy_password_encrypted,k.id,k.key_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id and k.enabled where c.enabled and not c.auto_disabled order by c.id,k.priority,k.created_at`
 		if len(settings.parsedChannelIDs) > 0 {
 			ids := make([]string, 0, len(settings.parsedChannelIDs))
 			for id := range settings.parsedChannelIDs {
 				ids = append(ids, id)
 			}
-			query = `select c.id,c.base_url,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.ua_pool,k.id,k.key_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id and k.enabled where c.enabled and not c.auto_disabled and c.id::text = any($1) order by c.id,k.priority,k.created_at`
+			query = `select c.id,c.base_url,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.ua_pool,c.proxy_url,c.proxy_username,c.proxy_password_encrypted,k.id,k.key_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id and k.enabled where c.enabled and not c.auto_disabled and c.id::text = any($1) order by c.id,k.priority,k.created_at`
 			args = append(args, ids)
 		}
 	} else {
 		// Passive recovery checks channels auto-disabled by failed real requests
 		// and individual keys auto-disabled while their channel stayed enabled.
-		query = `select c.id,c.base_url,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.ua_pool,k.id,k.key_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id where (not c.enabled and c.auto_disabled) or (c.enabled and k.enabled=false) order by c.id,k.priority,k.created_at`
+		query = `select c.id,c.base_url,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.ua_pool,c.proxy_url,c.proxy_username,c.proxy_password_encrypted,k.id,k.key_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id where (not c.enabled and c.auto_disabled) or (c.enabled and k.enabled=false) order by c.id,k.priority,k.created_at`
 		if len(settings.parsedChannelIDs) > 0 {
 			ids := make([]string, 0, len(settings.parsedChannelIDs))
 			for id := range settings.parsedChannelIDs {
 				ids = append(ids, id)
 			}
-			query = `select c.id,c.base_url,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.ua_pool,k.id,k.key_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id where ((not c.enabled and c.auto_disabled) or (c.enabled and k.enabled=false)) and c.id::text = any($1) order by c.id,k.priority,k.created_at`
+			query = `select c.id,c.base_url,c.provider,c.test_model,c.upstream_path,c.upstream_format,c.ua_pool,c.proxy_url,c.proxy_username,c.proxy_password_encrypted,k.id,k.key_encrypted from channels c left join channel_api_keys k on k.channel_id=c.id where ((not c.enabled and c.auto_disabled) or (c.enabled and k.enabled=false)) and c.id::text = any($1) order by c.id,k.priority,k.created_at`
 			args = append(args, ids)
 		}
 	}
@@ -525,6 +525,7 @@ func (s *Service) runHealthChecks(ctx context.Context) {
 		baseURL, provider, testModel, upstreamPath string
 		upstreamFormat, keyID                      string
 		uaPool                                     []string
+		proxy                                      channelProxy
 		encrypted                                  string
 		hasKey                                     bool
 	}
@@ -533,8 +534,14 @@ func (s *Service) runHealthChecks(ctx context.Context) {
 		var t target
 		var keyID, encrypted *string
 		var uaPool []byte
-		if rows.Scan(&t.id, &t.baseURL, &t.provider, &t.testModel, &t.upstreamPath, &t.upstreamFormat, &uaPool, &keyID, &encrypted) == nil {
+		var proxyURL, proxyUsername, proxyPassword string
+		if rows.Scan(&t.id, &t.baseURL, &t.provider, &t.testModel, &t.upstreamPath, &t.upstreamFormat, &uaPool, &proxyURL, &proxyUsername, &proxyPassword, &keyID, &encrypted) == nil {
 			t.uaPool = parsedUAPool(uaPool)
+			proxy, proxyErr := s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+			if proxyErr != nil {
+				continue
+			}
+			t.proxy = proxy
 			t.hasKey = keyID != nil
 			if t.hasKey {
 				t.keyID = *keyID
@@ -558,7 +565,7 @@ func (s *Service) runHealthChecks(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		status, _, latency, testErr := s.testChannelWithConfig(ctx, t.baseURL, apiKey, t.provider, t.testModel, t.upstreamPath, t.upstreamFormat, t.uaPool, healthCheckProbeTimeout)
+		status, _, latency, testErr := s.testChannelWithConfig(ctx, t.baseURL, apiKey, t.provider, t.testModel, t.upstreamPath, t.upstreamFormat, t.uaPool, t.proxy, healthCheckProbeTimeout)
 		success := testErr == nil && status >= 200 && status < 300
 		reason := healthFailureReason(status, testErr)
 		if success && settings.AutoDisableSlowSeconds > 0 && latency > time.Duration(settings.AutoDisableSlowSeconds)*time.Second {

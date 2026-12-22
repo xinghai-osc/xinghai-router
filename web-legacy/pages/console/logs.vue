@@ -402,6 +402,8 @@ const detailOpen = computed({
                 <th>{{ t('admin.user') }}</th>
                 <th>{{ t('admin.keyName') }}</th>
                 <th>{{ t('admin.model') }}</th>
+                <th>{{ t('admin.requestPath') }}</th>
+                <th>{{ t('admin.upstreamPathLabel') }}</th>
                 <th>{{ t('admin.channel') }}</th>
                 <th>{{ t('admin.channelKey') }}</th>
                 <th>{{ t('admin.groups') }}</th>
@@ -422,6 +424,12 @@ const detailOpen = computed({
                 <td class="text-muted">{{ log.user_name || shortId(log.user_id) }}</td>
                 <td class="text-muted">{{ log.key_name || '—' }}</td>
                 <td class="font-medium text-ink">{{ log.model }}</td>
+                <td class="font-mono text-[13px] text-muted">
+                  <span class="block max-w-64 truncate" :title="log.request_path || undefined">{{ log.request_path || '—' }}</span>
+                </td>
+                <td class="font-mono text-[13px] text-muted">
+                  <span class="block max-w-64 truncate" :title="log.upstream_path || undefined">{{ log.upstream_path || '—' }}</span>
+                </td>
                 <td class="text-muted">{{ log.channel_name || '—' }}</td>
                 <td class="text-muted">{{ log.channel_key_name || '—' }}</td>
                 <td class="text-muted">{{ log.group_name || '—' }}</td>
@@ -503,6 +511,8 @@ const detailOpen = computed({
                 <th>{{ t('admin.user') }}</th>
                 <th>{{ t('admin.keyName') }}</th>
                 <th>{{ t('admin.model') }}</th>
+                <th>{{ t('admin.requestPath') }}</th>
+                <th>{{ t('admin.upstreamPathLabel') }}</th>
                 <th>{{ t('admin.channel') }}</th>
                 <th>{{ t('admin.channelKey') }}</th>
                 <th>{{ t('admin.statusCode') }}</th>
@@ -522,6 +532,12 @@ const detailOpen = computed({
                 <td class="text-muted">{{ log.user_name || shortId(log.user_id) }}</td>
                 <td class="text-muted">{{ log.key_name || '—' }}</td>
                 <td class="font-medium text-ink">{{ log.model }}</td>
+                <td class="font-mono text-[13px] text-muted">
+                  <span class="block max-w-64 truncate" :title="log.request_path || undefined">{{ log.request_path || '—' }}</span>
+                </td>
+                <td class="font-mono text-[13px] text-muted">
+                  <span class="block max-w-64 truncate" :title="log.upstream_path || undefined">{{ log.upstream_path || '—' }}</span>
+                </td>
                 <td class="text-muted">{{ log.channel_name || '—' }}</td>
                 <td class="text-muted">{{ log.channel_key_name || '—' }}</td>
                 <td><UiBadge :tone="statusTone(log.status_code)">{{ log.status_code }}</UiBadge></td>
@@ -556,6 +572,14 @@ const detailOpen = computed({
         <div>
           <div class="mb-1 text-xs text-muted">{{ t('admin.clientIp') }}</div>
           <div class="font-mono text-ink">{{ detailTarget?.client_ip || '—' }}</div>
+        </div>
+        <div>
+          <div class="mb-1 text-xs text-muted">{{ t('admin.requestPath') }}</div>
+          <div class="break-all font-mono text-ink">{{ detailTarget?.request_path || '—' }}</div>
+        </div>
+        <div>
+          <div class="mb-1 text-xs text-muted">{{ t('admin.upstreamPathLabel') }}</div>
+          <div class="break-all font-mono text-ink">{{ detailTarget?.upstream_path || '—' }}</div>
         </div>
         <div>
           <div class="mb-1 text-xs text-muted">{{ t('admin.userAgent') }}</div>

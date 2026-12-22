@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func (s *Service) writeMiniMaxVideoTask(w http.ResponseWriter, r *http.Request, resp *http.Response, id, upstreamID, model string, content bool) (int, error) {
+func (s *Service) writeMiniMaxVideoTask(w http.ResponseWriter, r *http.Request, resp *http.Response, id, upstreamID, model string, content bool, proxy channelProxy) (int, error) {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxVideoTaskBody+1))
 	if err != nil || len(body) > maxVideoTaskBody {
 		return 0, fmt.Errorf("could not read MiniMax task")
@@ -48,7 +48,7 @@ func (s *Service) writeMiniMaxVideoTask(w http.ResponseWriter, r *http.Request, 
 			writeError(w, 409, "video_not_ready", "video is not ready for download")
 			return 409, nil
 		}
-		return s.writeMiniMaxVideoContent(w, r, downloadURL)
+		return s.writeMiniMaxVideoContent(w, r, downloadURL, proxy)
 	}
 	if strings.HasPrefix(r.URL.Path, "/v2/") {
 		var envelope map[string]json.RawMessage
@@ -73,7 +73,7 @@ func (s *Service) writeMiniMaxVideoTask(w http.ResponseWriter, r *http.Request, 
 	return resp.StatusCode, err
 }
 
-func (s *Service) writeMiniMaxVideoContent(w http.ResponseWriter, r *http.Request, downloadURL string) (int, error) {
+func (s *Service) writeMiniMaxVideoContent(w http.ResponseWriter, r *http.Request, downloadURL string, proxy channelProxy) (int, error) {
 	if validOutboundURL(downloadURL) != nil {
 		return 0, fmt.Errorf("invalid MiniMax video download URL")
 	}
@@ -88,7 +88,7 @@ func (s *Service) writeMiniMaxVideoContent(w http.ResponseWriter, r *http.Reques
 			req.Header.Set(name, value)
 		}
 	}
-	client := clientWithTimeout(s.streamClient, 5*time.Minute)
+	client := clientWithTimeout(channelProxyClient(s.streamClient, proxy), 5*time.Minute)
 	client.Jar = nil
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)

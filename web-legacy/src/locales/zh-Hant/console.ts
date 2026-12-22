@@ -249,6 +249,8 @@ export default {
   completionTokens: '輸出',
   totalTokens: '合計',
   requestId: '請求 ID',
+  requestPath: '請求路徑',
+  upstreamPathLabel: '轉發路徑',
   keyUsed: '金鑰',
   subscriptionCovered: '使用訂閱',
   duration: '總耗時',

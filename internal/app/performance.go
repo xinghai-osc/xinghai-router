@@ -66,7 +66,8 @@ func (s *Service) modelPerformance(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_request", "model is required")
 		return
 	}
-	accessible, err := s.modelPerformanceAccessible(r.Context(), model)
+	account, _ := r.Context().Value(accountContextKey{}).(accountContext)
+	accessible, err := s.modelPerformanceAccessibleForUser(r.Context(), model, account.userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not verify model performance")
 		return
@@ -75,25 +76,36 @@ func (s *Service) modelPerformance(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "model performance not found")
 		return
 	}
-	payload, err := s.performanceCache.get(r.Context(), model, func(ctx context.Context) (modelPerformancePayload, error) {
-		return s.computeModelPerformance(ctx, model)
+	cacheKey := model + "\x00" + account.userID
+	payload, err := s.performanceCache.get(r.Context(), cacheKey, func(ctx context.Context) (modelPerformancePayload, error) {
+		return s.computeModelPerformanceForUser(ctx, model, account.userID)
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not load model performance")
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, 200, payload)
 }
 
 func (s *Service) modelPerformanceAccessible(ctx context.Context, model string) (bool, error) {
+	return s.modelPerformanceAccessibleForUser(ctx, model, "")
+}
+
+func (s *Service) modelPerformanceAccessibleForUser(ctx context.Context, model, userID string) (bool, error) {
 	var accessible bool
 	err := s.db.QueryRow(ctx, `select exists(
 		select 1
 		from channels c
-		left join channel_groups cg on cg.channel_id=c.id
-		left join groups g on g.id=cg.group_id
-		where c.enabled and not c.auto_disabled and c.user_id is null
-			and (g.id is null or g."public")
+		where c.enabled and not c.auto_disabled
+			and ((c.user_id is not null and c.user_id::text=$2) or (c.user_id is null and (
+				not exists(select 1 from channel_groups cg where cg.channel_id=c.id)
+				or exists(
+					select 1 from channel_groups cg
+					join groups g on g.id=cg.group_id
+					where cg.channel_id=c.id and (g."public" or exists(select 1 from user_groups ug where ug.user_id::text=$2 and ug.group_id=g.id))
+				)
+			)))
 			and exists(
 				select 1
 				from jsonb_array_elements_text(c.models) as item(model)
@@ -103,43 +115,56 @@ func (s *Service) modelPerformanceAccessible(ctx context.Context, model string) 
 		select 1
 		from model_routes m
 		join channels c on c.id=m.channel_id
-		left join channel_groups cg on cg.channel_id=c.id
-		left join groups g on g.id=cg.group_id
-		where c.enabled and not c.auto_disabled and c.user_id is null
-			and m.enabled and not m.hidden and trim(m.public_model)=$1
-			and (g.id is null or g."public")
-	)`, model).Scan(&accessible)
+		where c.enabled and not c.auto_disabled and m.enabled and not m.hidden
+			and trim(m.public_model)=$1
+			and ((c.user_id is not null and c.user_id::text=$2) or (c.user_id is null and (
+				not exists(select 1 from channel_groups cg where cg.channel_id=c.id)
+				or exists(
+					select 1 from channel_groups cg
+					join groups g on g.id=cg.group_id
+					where cg.channel_id=c.id and (g."public" or exists(select 1 from user_groups ug where ug.user_id::text=$2 and ug.group_id=g.id))
+				)
+			)))
+	)`, model, userID).Scan(&accessible)
 	return accessible, err
 }
 
 func (s *Service) computeModelPerformance(ctx context.Context, model string) (modelPerformancePayload, error) {
-	return s.computeModelPerformanceAt(ctx, model, time.Now().UTC().Truncate(time.Microsecond))
+	return s.computeModelPerformanceForUser(ctx, model, "")
+}
+
+func (s *Service) computeModelPerformanceForUser(ctx context.Context, model, userID string) (modelPerformancePayload, error) {
+	return s.computeModelPerformanceAtForUser(ctx, model, userID, time.Now().UTC().Truncate(time.Microsecond))
 }
 
 func (s *Service) computeModelPerformanceAt(ctx context.Context, model string, now time.Time) (modelPerformancePayload, error) {
+	return s.computeModelPerformanceAtForUser(ctx, model, "", now)
+}
+
+func (s *Service) computeModelPerformanceAtForUser(ctx context.Context, model, userID string, now time.Time) (modelPerformancePayload, error) {
 	start := now.Add(-performanceWindow)
 	rows, err := s.db.Query(ctx, `
 		with visible_channels as (
 			select c.id
 			from channels c
-			where c.enabled and not c.auto_disabled and c.user_id is null
-				and (
+			where c.enabled and not c.auto_disabled
+				and ((c.user_id is not null and c.user_id::text=$2) or (c.user_id is null and (
 					not exists(select 1 from channel_groups cg where cg.channel_id=c.id)
 					or exists(
 						select 1
 						from channel_groups cg
 						join groups g on g.id=cg.group_id
-						where cg.channel_id=c.id and g."public"
+						where cg.channel_id=c.id and (g."public" or exists(select 1 from user_groups ug where ug.user_id::text=$2 and ug.group_id=g.id))
 					)
-				)
+				)))
 		), visible_groups as (
 			select g.id
 			from groups g
-			where g."public"
+			where g."public" or exists(select 1 from user_groups ug where ug.user_id::text=$2 and ug.group_id=g.id) or exists(select 1 from channel_groups cg join channels c on c.id=cg.channel_id where c.user_id::text=$2 and cg.group_id=g.id)
 		)
 		select coalesce(rl.group_id::text, '__public'),
 			coalesce(g.display_name, g.name, '公共'),
-			floor(extract(epoch from (rl.created_at - $2::timestamptz)) / $4)::integer,
+			floor(extract(epoch from (rl.created_at - $3::timestamptz)) / $5)::integer,
 			count(*),
 			count(*) filter (where rl.status_code >= 200 and rl.status_code < 400),
 			sum(rl.duration_ms),
@@ -148,10 +173,10 @@ func (s *Service) computeModelPerformanceAt(ctx context.Context, model string, n
 		from request_logs rl
 		join visible_channels vc on vc.id=rl.channel_id
 		left join groups g on g.id = rl.group_id
-		where trim(rl.model) = $1 and rl.created_at >= $2 and rl.created_at < $3
+		where trim(rl.model) = $1 and rl.created_at >= $3 and rl.created_at < $4
 			and (rl.group_id is null or exists(select 1 from visible_groups vg where vg.id=rl.group_id))
 		group by rl.group_id, g.id, g.display_name, g.name, 3
-		order by coalesce(g.display_name, g.name, '公共'), rl.group_id, 3`, model, start, now, performanceBucket.Seconds())
+		order by coalesce(g.display_name, g.name, '公共'), rl.group_id, 3`, model, userID, start, now, performanceBucket.Seconds())
 	if err != nil {
 		return modelPerformancePayload{}, err
 	}

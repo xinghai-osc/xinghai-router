@@ -472,8 +472,30 @@ func responsesContent(content any) any {
 	return ""
 }
 
-// responsesOutputText flattens a function_call_output payload (string or an
-// array of output items) into the text a tool message carries.
+func normalizeResponsesFunctionCallOutputs(payload map[string]any) bool {
+	input, ok := payload["input"].([]any)
+	if !ok {
+		return false
+	}
+	changed := false
+	for _, raw := range input {
+		item, ok := raw.(map[string]any)
+		if !ok || firstString(item["type"]) != "function_call_output" {
+			continue
+		}
+		switch item["output"].(type) {
+		case string, []any:
+			continue
+		default:
+			item["output"] = responsesOutputText(item["output"])
+			changed = true
+		}
+	}
+	return changed
+}
+
+// responsesOutputText flattens a function_call_output payload into the text a
+// tool message carries. Non-standard object values are preserved as JSON text.
 func responsesOutputText(output any) any {
 	switch value := output.(type) {
 	case nil:
@@ -492,8 +514,28 @@ func responsesOutputText(output any) any {
 			}
 		}
 		return b.String()
+	case map[string]any:
+		if text, ok := value["text"].(string); ok {
+			return text
+		}
+		if text, ok := value["value"].(string); ok {
+			return text
+		}
+		if nested, ok := value["value"]; ok {
+			encoded, err := json.Marshal(nested)
+			if err == nil {
+				return string(encoded)
+			}
+		}
+		if reason, ok := value["reason"].(string); ok {
+			return reason
+		}
 	}
-	return ""
+	encoded, err := json.Marshal(output)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
 }
 
 // mergeToolCallMessages folds consecutive assistant tool-call messages into one,

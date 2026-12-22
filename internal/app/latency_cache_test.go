@@ -101,6 +101,27 @@ func TestRequestIDProvidesClientInfoOnGatewayPaths(t *testing.T) {
 	if len(seen.userAgent) > 256 {
 		t.Fatalf("gateway client info keeps unbounded UA: %d", len(seen.userAgent))
 	}
+	if seen.path != "/v1/chat/completions" {
+		t.Fatalf("gateway client info path = %q", seen.path)
+	}
+}
+
+func TestUpstreamRequestPath(t *testing.T) {
+	for _, tc := range []struct {
+		name, rawURL, fallback, want string
+	}{
+		{"absolute", "https://upstream.test/v1/chat/completions", "/fallback", "/v1/chat/completions"},
+		{"base path", "https://upstream.test/openai/v1/messages", "/fallback", "/openai/v1/messages"},
+		{"query dropped", "https://upstream.test/v1/responses?key=value", "/fallback", "/v1/responses"},
+		{"invalid", "://bad", "/fallback", "/fallback"},
+		{"empty path", "https://upstream.test", "/fallback", "/fallback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := upstreamRequestPath(tc.rawURL, tc.fallback); got != tc.want {
+				t.Fatalf("upstreamRequestPath(%q) = %q, want %q", tc.rawURL, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestMaintenanceModeEnabledWithoutDB(t *testing.T) {

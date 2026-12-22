@@ -271,6 +271,8 @@ export default {
   completionTokens: 'Completion',
   totalTokens: 'Total',
   requestId: 'Request ID',
+  requestPath: 'Request path',
+  upstreamPathLabel: 'Forwarded path',
   keyUsed: 'Key',
   subscriptionCovered: 'Subscription',
   duration: 'Total duration',

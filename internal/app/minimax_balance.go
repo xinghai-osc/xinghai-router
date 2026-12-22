@@ -193,7 +193,7 @@ func parseMiniMaxBalance(body []byte) (upstreamBalance, error) {
 	return upstreamBalance{Balance: response.Remaining, Used: response.Used, Total: response.Total, Currency: "credits"}, nil
 }
 
-func (s *Service) queryMiniMaxBalance(ctx context.Context, cookie, groupID string) (upstreamBalance, error) {
+func (s *Service) queryMiniMaxBalance(ctx context.Context, cookie, groupID string, proxy channelProxy) (upstreamBalance, error) {
 	if !validMiniMaxBalanceCookie(cookie) || !validMiniMaxBalanceGroupID(groupID) {
 		return upstreamBalance{}, fmt.Errorf("invalid MiniMax balance credentials")
 	}
@@ -206,7 +206,7 @@ func (s *Service) queryMiniMaxBalance(ctx context.Context, cookie, groupID strin
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Origin", "https://platform.minimax.cn")
 	req.Header.Set("Referer", "https://platform.minimax.cn/")
-	client := clientWithTimeout(s.httpClient, 15*time.Second)
+	client := clientWithTimeout(channelProxyClient(s.httpClient, proxy), 15*time.Second)
 	client.Jar = nil
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
@@ -224,7 +224,7 @@ func (s *Service) queryMiniMaxBalance(ctx context.Context, cookie, groupID strin
 	return parseMiniMaxBalance(body)
 }
 
-func (s *Service) queryMiniMaxChannelBalance(ctx context.Context, channelID string) (upstreamBalance, error) {
+func (s *Service) queryMiniMaxChannelBalance(ctx context.Context, channelID string, proxy channelProxy) (upstreamBalance, error) {
 	var encrypted, groupID string
 	err := s.db.QueryRow(ctx, `select cookie_encrypted,group_id from minimax_balance_credentials where channel_id=$1`, channelID).Scan(&encrypted, &groupID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -237,5 +237,5 @@ func (s *Service) queryMiniMaxChannelBalance(ctx context.Context, channelID stri
 	if err != nil {
 		return upstreamBalance{}, fmt.Errorf("could not decrypt MiniMax balance credentials")
 	}
-	return s.queryMiniMaxBalance(ctx, cookie, groupID)
+	return s.queryMiniMaxBalance(ctx, cookie, groupID, proxy)
 }

@@ -27,6 +27,10 @@ func (s *Service) fetchChannelModels(w http.ResponseWriter, r *http.Request) {
 		APIKey         string `json:"api_key"`
 		Provider       string `json:"provider"`
 		UpstreamFormat string `json:"upstream_format"`
+		ProxyURL       string `json:"proxy_url"`
+		ProxyUsername  string `json:"proxy_username"`
+		ProxyPassword  string `json:"proxy_password"`
+		ChannelID      string `json:"channel_id"`
 	}
 	if decode(r, &in) != nil {
 		writeError(w, 400, "invalid_request", "base_url and api_key are required")
@@ -50,6 +54,43 @@ func (s *Service) fetchChannelModels(w http.ResponseWriter, r *http.Request) {
 	in.Provider = strings.TrimSpace(in.Provider)
 	if in.Provider != "" && !validChannelProvider(in.Provider) {
 		writeError(w, 400, "invalid_request", "unsupported provider")
+		return
+	}
+	in.ProxyURL = strings.TrimSpace(in.ProxyURL)
+	in.ProxyUsername = strings.TrimSpace(in.ProxyUsername)
+	if err := validChannelProxyURL(in.ProxyURL); err != nil {
+		writeError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	if in.ProxyURL == "" && (in.ProxyUsername != "" || in.ProxyPassword != "") {
+		writeError(w, 400, "invalid_request", "proxy_username and proxy_password require proxy_url")
+		return
+	}
+	if err := validChannelProxyCredential("proxy_username", in.ProxyUsername, maxChannelProxyUsernameLen); err != nil {
+		writeError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	if err := validChannelProxyCredential("proxy_password", in.ProxyPassword, maxChannelProxyPasswordLen); err != nil {
+		writeError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	if in.ProxyUsername == "" && in.ProxyPassword != "" {
+		writeError(w, 400, "invalid_request", "proxy_username is required when proxy_password is set")
+		return
+	}
+	if in.ProxyURL != "" && in.ProxyPassword == "" && strings.TrimSpace(in.ChannelID) != "" && s.db != nil {
+		var storedBaseURL, storedURL, storedUsername, storedPassword string
+		if err := s.db.QueryRow(r.Context(), `select base_url,proxy_url,proxy_username,proxy_password_encrypted from channels where id=$1`, strings.TrimSpace(in.ChannelID)).Scan(&storedBaseURL, &storedURL, &storedUsername, &storedPassword); err == nil && strings.TrimRight(strings.TrimSpace(storedBaseURL), "/") == strings.TrimRight(in.BaseURL, "/") && strings.TrimSpace(storedURL) == in.ProxyURL && strings.TrimSpace(storedUsername) == in.ProxyUsername {
+			proxy, proxyErr := s.channelProxyValue(storedURL, storedUsername, storedPassword)
+			if proxyErr != nil {
+				writeError(w, 500, "internal_error", "could not read channel proxy")
+				return
+			}
+			in.ProxyPassword = proxy.Password
+		}
+	}
+	if in.ProxyUsername == "" && in.ProxyPassword != "" {
+		writeError(w, 400, "invalid_request", "proxy_username is required when proxy_password is set")
 		return
 	}
 	baseURL, err := url.Parse(strings.TrimRight(in.BaseURL, "/"))
@@ -78,7 +119,8 @@ func (s *Service) fetchChannelModels(w http.ResponseWriter, r *http.Request) {
 	if in.Provider == "opencode_go" {
 		request.Header.Set("x-opencode-session", randomIDString())
 	}
-	response, err := clientWithTimeout(s.httpClient, healthCheckProbeTimeout).Do(request)
+	proxy := channelProxy{URL: in.ProxyURL, Username: in.ProxyUsername, Password: in.ProxyPassword}
+	response, err := clientWithTimeout(channelProxyClient(s.httpClient, proxy), healthCheckProbeTimeout).Do(request)
 	if err != nil {
 		writeError(w, 502, "upstream_error", adminUpstreamFailure("", 0, nil, err, in.APIKey))
 		return
@@ -1550,17 +1592,17 @@ func (s *Service) modelCatalog(w http.ResponseWriter, r *http.Request) {
 			), public_channels as (
 				select c.id
 				from channels c
-				where c.enabled and not c.auto_disabled and c.user_id is null
-					and (
+				where c.enabled and not c.auto_disabled and (
+					(c.user_id is not null and c.user_id::text=$1)
+					or (c.user_id is null and (
 						not exists(select 1 from channel_groups cg where cg.channel_id=c.id)
 						or exists(
-							select 1
-							from channel_groups cg
+							select 1 from channel_groups cg
 							join groups g on g.id=cg.group_id
-							where cg.channel_id=c.id and g."public"
+							where cg.channel_id=c.id and (g."public" or exists(select 1 from user_groups ug where ug.user_id::text=$1 and ug.group_id=g.id))
 						)
-					)
-			), performance as (
+					))
+			)), performance as (
 				select trim(rl.model) as model,
 					count(*)::bigint as requests,
 					(count(*) filter (where rl.status_code >= 200 and rl.status_code < 400))::float8 / nullif(count(*), 0) as success_rate,
@@ -1571,7 +1613,7 @@ func (s *Service) modelCatalog(w http.ResponseWriter, r *http.Request) {
 				left join groups g on g.id=rl.group_id
 					where rl.created_at >= now() - interval '24 hours'
 						and trim(rl.model) <> ''
-						and (rl.group_id is null or g."public")
+						and (rl.group_id is null or g."public" or exists(select 1 from user_groups ug where ug.user_id::text=$1 and ug.group_id=rl.group_id) or exists(select 1 from channel_groups cg join channels c on c.id=cg.channel_id where c.id=rl.channel_id and c.user_id::text=$1 and cg.group_id=rl.group_id))
 					group by trim(rl.model)
 
 			)
@@ -2372,6 +2414,9 @@ func (s *Service) createChannel(w http.ResponseWriter, r *http.Request) {
 		UpstreamPath   string                   `json:"upstream_path"`
 		UpstreamFormat string                   `json:"upstream_format"`
 		MaxConcurrency json.RawMessage          `json:"max_concurrency"`
+		ProxyURL       string                   `json:"proxy_url"`
+		ProxyUsername  string                   `json:"proxy_username"`
+		ProxyPassword  string                   `json:"proxy_password"`
 	}
 	if decode(r, &in) != nil {
 		writeError(w, 400, "invalid_request", "name, key_type, api_keys, and models are required")
@@ -2465,6 +2510,28 @@ func (s *Service) createChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_request", "base_url must be 1-2048 characters and use HTTP or HTTPS")
 		return
 	}
+	in.ProxyURL = strings.TrimSpace(in.ProxyURL)
+	in.ProxyUsername = strings.TrimSpace(in.ProxyUsername)
+	if err := validChannelProxyURL(in.ProxyURL); err != nil {
+		writeError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	if in.ProxyURL == "" && (in.ProxyUsername != "" || in.ProxyPassword != "") {
+		writeError(w, 400, "invalid_request", "proxy_username and proxy_password require proxy_url")
+		return
+	}
+	if err := validChannelProxyCredential("proxy_username", in.ProxyUsername, maxChannelProxyUsernameLen); err != nil {
+		writeError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	if err := validChannelProxyCredential("proxy_password", in.ProxyPassword, maxChannelProxyPasswordLen); err != nil {
+		writeError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	if in.ProxyUsername == "" && in.ProxyPassword != "" {
+		writeError(w, 400, "invalid_request", "proxy_username is required when proxy_password is set")
+		return
+	}
 	keys := parseChannelAPIKeys(in.APIKeys)
 	if len(keys) == 0 {
 		writeError(w, 400, "invalid_request", "at least one api_key is required")
@@ -2514,6 +2581,11 @@ func (s *Service) createChannel(w http.ResponseWriter, r *http.Request) {
 	models, _ := json.Marshal(in.Models)
 	overrides, _ := json.Marshal(normalizedOverrides(in.Overrides))
 	uaPool, _ := json.Marshal(normalizedUAPool(in.UAPool))
+	proxyPassword, err := s.storeChannelProxyPassword(in.ProxyPassword)
+	if err != nil {
+		writeError(w, 500, "internal_error", "could not store channel proxy credential")
+		return
+	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		writeError(w, 500, "internal_error", "could not create channel")
@@ -2525,7 +2597,7 @@ func (s *Service) createChannel(w http.ResponseWriter, r *http.Request) {
 		autoDisable = *in.AutoDisable
 	}
 	var id string
-	err = tx.QueryRow(r.Context(), `insert into channels(name,base_url,api_key,models,test_model,priority,provider,key_type,auto_disable,shared_data_only,request_overrides,ua_pool,user_id,upstream_path,upstream_format,max_concurrency) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16::int,0)) returning id`, in.Name, strings.TrimRight(in.BaseURL, "/"), keys[0], models, in.TestModel, in.Priority, in.Provider, in.KeyType, autoDisable, in.SharedDataOnly, overrides, uaPool, userID, in.UpstreamPath, in.UpstreamFormat, maxConcurrency).Scan(&id)
+	err = tx.QueryRow(r.Context(), `insert into channels(name,base_url,api_key,models,test_model,priority,provider,key_type,auto_disable,shared_data_only,request_overrides,ua_pool,user_id,upstream_path,upstream_format,max_concurrency,proxy_url,proxy_username,proxy_password_encrypted) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,nullif($16::int,0),$17,$18,$19) returning id`, in.Name, strings.TrimRight(in.BaseURL, "/"), keys[0], models, in.TestModel, in.Priority, in.Provider, in.KeyType, autoDisable, in.SharedDataOnly, overrides, uaPool, userID, in.UpstreamPath, in.UpstreamFormat, maxConcurrency, in.ProxyURL, in.ProxyUsername, proxyPassword).Scan(&id)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -2563,7 +2635,7 @@ func (s *Service) createChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "could not create channel")
 		return
 	}
-	s.audit(r, "channel.created", "channel", id, map[string]any{"name": in.Name, "models": in.Models, "provider": in.Provider, "key_type": in.KeyType, "key_count": len(keys), "max_concurrency": maxConcurrency})
+	s.audit(r, "channel.created", "channel", id, map[string]any{"name": in.Name, "models": in.Models, "provider": in.Provider, "key_type": in.KeyType, "key_count": len(keys), "max_concurrency": maxConcurrency, "proxy_url": in.ProxyURL})
 	s.invalidateChannels()
 	writeJSON(w, 201, map[string]any{"id": id, "name": in.Name, "models": in.Models, "provider": in.Provider, "key_type": in.KeyType, "max_concurrency": maxConcurrency, "enabled": true})
 }
@@ -2583,12 +2655,13 @@ func (s *Service) copyChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	sourceID := r.PathValue("id")
 	var sourceName, baseURL, apiKey, testModel, provider, keyType, upstreamPath, upstreamFormat string
+	var proxyURL, proxyUsername, proxyPassword string
 	var models, overrides, uaPool []byte
 	var priority, weight int
 	var maxConcurrency *int
 	var autoDisable, sharedDataOnly bool
 	var userID *string
-	err := s.db.QueryRow(r.Context(), `select name,base_url,api_key,models,test_model,priority,weight,max_concurrency,provider,key_type,auto_disable,shared_data_only,request_overrides,ua_pool,upstream_path,upstream_format,user_id::text from channels where id=$1`, sourceID).Scan(&sourceName, &baseURL, &apiKey, &models, &testModel, &priority, &weight, &maxConcurrency, &provider, &keyType, &autoDisable, &sharedDataOnly, &overrides, &uaPool, &upstreamPath, &upstreamFormat, &userID)
+	err := s.db.QueryRow(r.Context(), `select name,base_url,api_key,models,test_model,priority,weight,max_concurrency,provider,key_type,auto_disable,shared_data_only,request_overrides,ua_pool,upstream_path,upstream_format,user_id::text,proxy_url,proxy_username,proxy_password_encrypted from channels where id=$1`, sourceID).Scan(&sourceName, &baseURL, &apiKey, &models, &testModel, &priority, &weight, &maxConcurrency, &provider, &keyType, &autoDisable, &sharedDataOnly, &overrides, &uaPool, &upstreamPath, &upstreamFormat, &userID, &proxyURL, &proxyUsername, &proxyPassword)
 	if err != nil {
 		writeError(w, 404, "not_found", "channel not found")
 		return
@@ -2614,7 +2687,7 @@ func (s *Service) copyChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	var id string
-	err = tx.QueryRow(r.Context(), `insert into channels(name,base_url,api_key,models,test_model,priority,weight,provider,key_type,auto_disable,shared_data_only,request_overrides,ua_pool,user_id,upstream_path,upstream_format,max_concurrency,enabled) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,false) returning id`, newName, baseURL, apiKey, models, testModel, priority, weight, provider, keyType, autoDisable, sharedDataOnly, overrides, uaPool, userID, upstreamPath, upstreamFormat, maxConcurrency).Scan(&id)
+	err = tx.QueryRow(r.Context(), `insert into channels(name,base_url,api_key,models,test_model,priority,weight,provider,key_type,auto_disable,shared_data_only,request_overrides,ua_pool,user_id,upstream_path,upstream_format,max_concurrency,proxy_url,proxy_username,proxy_password_encrypted,enabled) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,false) returning id`, newName, baseURL, apiKey, models, testModel, priority, weight, provider, keyType, autoDisable, sharedDataOnly, overrides, uaPool, userID, upstreamPath, upstreamFormat, maxConcurrency, proxyURL, proxyUsername, proxyPassword).Scan(&id)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -2644,7 +2717,7 @@ func (s *Service) copyChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "could not copy channel")
 		return
 	}
-	s.audit(r, "channel.copied", "channel", id, map[string]any{"source": sourceID, "name": newName, "provider": provider, "key_type": keyType})
+	s.audit(r, "channel.copied", "channel", id, map[string]any{"source": sourceID, "name": newName, "provider": provider, "key_type": keyType, "proxy_url": proxyURL})
 	s.invalidateChannels()
 	writeJSON(w, 201, map[string]any{"id": id, "name": newName, "models": models, "provider": provider, "key_type": keyType, "enabled": false})
 }
@@ -2715,6 +2788,9 @@ func (s *Service) updateChannel(w http.ResponseWriter, r *http.Request) {
 		UpstreamPath   string                   `json:"upstream_path"`
 		UpstreamFormat string                   `json:"upstream_format"`
 		MaxConcurrency json.RawMessage          `json:"max_concurrency"`
+		ProxyURL       *string                  `json:"proxy_url"`
+		ProxyUsername  *string                  `json:"proxy_username"`
+		ProxyPassword  *string                  `json:"proxy_password"`
 	}
 	if decode(r, &in) != nil {
 		writeError(w, 400, "invalid_request", "name and models are required")
@@ -2781,6 +2857,56 @@ func (s *Service) updateChannel(w http.ResponseWriter, r *http.Request) {
 	if !validChannelBaseURL(in.BaseURL) {
 		writeError(w, 400, "invalid_request", "base_url must be 1-2048 characters and use HTTP or HTTPS")
 		return
+	}
+	var proxyURL, proxyUsername, proxyPasswordEnc string
+	proxyUpdate, proxyPasswordSet := false, false
+	if in.ProxyURL == nil {
+		if in.ProxyUsername != nil || in.ProxyPassword != nil {
+			writeError(w, 400, "invalid_request", "proxy_url is required when changing proxy credentials")
+			return
+		}
+	} else {
+		proxyUpdate = true
+		proxyURL = strings.TrimSpace(*in.ProxyURL)
+		if err := validChannelProxyURL(proxyURL); err != nil {
+			writeError(w, 400, "invalid_request", err.Error())
+			return
+		}
+		if proxyURL == "" {
+			if (in.ProxyUsername != nil && strings.TrimSpace(*in.ProxyUsername) != "") || (in.ProxyPassword != nil && *in.ProxyPassword != "") {
+				writeError(w, 400, "invalid_request", "proxy_username and proxy_password require proxy_url")
+				return
+			}
+			proxyPasswordSet = true
+		} else {
+			if in.ProxyUsername != nil {
+				proxyUsername = strings.TrimSpace(*in.ProxyUsername)
+			}
+			if err := validChannelProxyCredential("proxy_username", proxyUsername, maxChannelProxyUsernameLen); err != nil {
+				writeError(w, 400, "invalid_request", err.Error())
+				return
+			}
+			if in.ProxyPassword != nil {
+				if err := validChannelProxyCredential("proxy_password", *in.ProxyPassword, maxChannelProxyPasswordLen); err != nil {
+					writeError(w, 400, "invalid_request", err.Error())
+					return
+				}
+				if proxyUsername == "" && *in.ProxyPassword != "" {
+					writeError(w, 400, "invalid_request", "proxy_username is required when proxy_password is set")
+					return
+				}
+				proxyPasswordSet = true
+				encrypted, err := s.storeChannelProxyPassword(*in.ProxyPassword)
+				if err != nil {
+					writeError(w, 500, "internal_error", "could not store channel proxy credential")
+					return
+				}
+				proxyPasswordEnc = encrypted
+			}
+			if proxyUsername == "" && in.ProxyPassword == nil {
+				proxyPasswordSet = true
+			}
+		}
 	}
 	if in.ModelRoutes != nil {
 		account := accountFromContext(r)
@@ -2855,6 +2981,16 @@ func (s *Service) updateChannel(w http.ResponseWriter, r *http.Request) {
 		query += `,max_concurrency=nullif($` + strconv.Itoa(argIdx) + `::int,0)`
 		args = append(args, maxConcurrency)
 		argIdx++
+	}
+	if proxyUpdate {
+		query += `,proxy_url=$` + strconv.Itoa(argIdx) + `,proxy_username=$` + strconv.Itoa(argIdx+1)
+		args = append(args, proxyURL, proxyUsername)
+		argIdx += 2
+		if proxyPasswordSet {
+			query += `,proxy_password_encrypted=$` + strconv.Itoa(argIdx)
+			args = append(args, proxyPasswordEnc)
+			argIdx++
+		}
 	}
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
@@ -2938,6 +3074,9 @@ func (s *Service) updateChannel(w http.ResponseWriter, r *http.Request) {
 	if maxConcurrencySet {
 		detail["max_concurrency"] = maxConcurrency
 	}
+	if proxyUpdate {
+		detail["proxy_url"] = proxyURL
+	}
 	s.audit(r, "channel.updated", "channel", channelID, detail)
 	s.invalidateChannels()
 	w.WriteHeader(http.StatusNoContent)
@@ -3003,7 +3142,7 @@ func decodeUpstreamUsageWindows(raw []byte) []upstreamUsageWindow {
 // channelListPageQuery selects one page of channels plus the per-row data that is
 // cheap to join (owner, groups, key count, the best upstream balance). The page is
 // materialised before the joins so no per-channel work runs for rows outside it.
-const channelListPageQuery = `with page as (select c.id,c.name,c.base_url,c.models,c.test_model,c.enabled,c.auto_disabled,c.disabled_reason,c.priority,c.weight,c.max_concurrency,c.last_checked_at,c.last_error,c.created_at,c.updated_at,c.provider,c.key_type,c.auto_disable,c.shared_data_only,c.request_overrides,c.ua_pool,c.upstream_path,c.upstream_format,c.user_id from channels c order by c.priority desc,c.id limit $1 offset $2) select p.id,p.name,p.base_url,p.models,p.test_model,p.enabled,p.auto_disabled,p.disabled_reason,p.priority,p.weight,p.max_concurrency,p.last_checked_at,p.last_error,p.created_at,p.updated_at,coalesce((select array_agg(cg.group_id order by cg.group_id) from channel_groups cg where cg.channel_id=p.id), '{}'),p.provider,p.key_type,(select count(*) from channel_api_keys ak where ak.channel_id=p.id and ak.enabled),p.auto_disable,p.shared_data_only,p.request_overrides,p.ua_pool,p.upstream_path,p.upstream_format,coalesce(u.id::text,''),coalesce(u.email,''),coalesce(u.name,''),cb.balance,cb.used,cb.total,coalesce(cb.currency,'USD'),cb.usage,coalesce(cb.supported,false),coalesce(cb.error,''),cb.fetched_at from page p left join users u on u.id=p.user_id left join lateral (select cb.balance,cb.used,cb.total,cb.currency,cb.usage,cb.supported,cb.error,cb.fetched_at from channel_balances cb join channel_api_keys k on k.id=cb.key_id and k.enabled where cb.channel_id=p.id order by k.priority desc nulls last,k.created_at limit 1) cb on true order by p.priority desc,p.id`
+const channelListPageQuery = `with page as (select c.id,c.name,c.base_url,c.models,c.test_model,c.enabled,c.auto_disabled,c.disabled_reason,c.priority,c.weight,c.max_concurrency,c.last_checked_at,c.last_error,c.created_at,c.updated_at,c.provider,c.key_type,c.auto_disable,c.shared_data_only,c.request_overrides,c.ua_pool,c.upstream_path,c.upstream_format,c.user_id,c.proxy_url,c.proxy_username,(c.proxy_password_encrypted<>'') as proxy_password_set from channels c order by c.priority desc,c.id limit $1 offset $2) select p.id,p.name,p.base_url,p.models,p.test_model,p.enabled,p.auto_disabled,p.disabled_reason,p.priority,p.weight,p.max_concurrency,p.last_checked_at,p.last_error,p.created_at,p.updated_at,coalesce((select array_agg(cg.group_id order by cg.group_id) from channel_groups cg where cg.channel_id=p.id), '{}'),p.provider,p.key_type,(select count(*) from channel_api_keys ak where ak.channel_id=p.id and ak.enabled),p.auto_disable,p.shared_data_only,p.request_overrides,p.ua_pool,p.upstream_path,p.upstream_format,coalesce(u.id::text,''),coalesce(u.email,''),coalesce(u.name,''),cb.balance,cb.used,cb.total,coalesce(cb.currency,'USD'),cb.usage,coalesce(cb.supported,false),coalesce(cb.error,''),cb.fetched_at,p.proxy_url,p.proxy_username,p.proxy_password_set from page p left join users u on u.id=p.user_id left join lateral (select cb.balance,cb.used,cb.total,cb.currency,cb.usage,cb.supported,cb.error,cb.fetched_at from channel_balances cb join channel_api_keys k on k.id=cb.key_id and k.enabled where cb.channel_id=p.id order by k.priority desc nulls last,k.created_at limit 1) cb on true order by p.priority desc,p.id`
 
 type channelListRow struct {
 	id              int64
@@ -3042,6 +3181,9 @@ type channelListRow struct {
 	balanceOK       bool
 	balanceError    string
 	balanceFetched  any
+	proxyURL        string
+	proxyUsername   string
+	proxyPassword   bool
 }
 
 type channelUsageTotals struct {
@@ -3067,7 +3209,7 @@ func (s *Service) listChannels(w http.ResponseWriter, r *http.Request) {
 	ids := make([]int64, 0, pageSize)
 	for rows.Next() {
 		var rec channelListRow
-		if rows.Scan(&rec.id, &rec.name, &rec.base, &rec.models, &rec.testModel, &rec.enabled, &rec.autoDisabled, &rec.disabledReason, &rec.priority, &rec.weight, &rec.maxConcurrency, &rec.lastChecked, &rec.lastError, &rec.created, &rec.updated, &rec.groups, &rec.provider, &rec.keyType, &rec.keyCount, &rec.autoDisable, &rec.sharedDataOnly, &rec.overrides, &rec.uaPool, &rec.upstreamPath, &rec.upstreamFormat, &rec.userID, &rec.userEmail, &rec.userName, &rec.balance, &rec.usedBalance, &rec.totalBalance, &rec.balanceCurrency, &rec.usageJSON, &rec.balanceOK, &rec.balanceError, &rec.balanceFetched) != nil {
+		if rows.Scan(&rec.id, &rec.name, &rec.base, &rec.models, &rec.testModel, &rec.enabled, &rec.autoDisabled, &rec.disabledReason, &rec.priority, &rec.weight, &rec.maxConcurrency, &rec.lastChecked, &rec.lastError, &rec.created, &rec.updated, &rec.groups, &rec.provider, &rec.keyType, &rec.keyCount, &rec.autoDisable, &rec.sharedDataOnly, &rec.overrides, &rec.uaPool, &rec.upstreamPath, &rec.upstreamFormat, &rec.userID, &rec.userEmail, &rec.userName, &rec.balance, &rec.usedBalance, &rec.totalBalance, &rec.balanceCurrency, &rec.usageJSON, &rec.balanceOK, &rec.balanceError, &rec.balanceFetched, &rec.proxyURL, &rec.proxyUsername, &rec.proxyPassword) != nil {
 			continue
 		}
 		records = append(records, rec)
@@ -3100,7 +3242,7 @@ func (s *Service) listChannels(w http.ResponseWriter, r *http.Request) {
 			json.Unmarshal(rec.uaPool, &uaList)
 		}
 		totals := usage[rec.id]
-		data = append(data, map[string]any{"id": strconv.FormatInt(rec.id, 10), "name": rec.name, "base_url": rec.base, "models": list, "test_model": rec.testModel, "provider": rec.provider, "key_type": rec.keyType, "enabled": rec.enabled, "auto_disabled": rec.autoDisabled, "disabled_reason": rec.disabledReason, "priority": rec.priority, "weight": rec.weight, "max_concurrency": rec.maxConcurrency, "last_test_time": rec.lastChecked, "last_error": rec.lastError, "response_time_ms": totals.avgDuration, "avg_first_token_ms": totals.avgFirstToken, "used_requests": totals.usedRequests, "used_tokens": totals.usedTokens, "upstream_balance": rec.balance, "upstream_used": rec.usedBalance, "upstream_total": rec.totalBalance, "upstream_currency": rec.balanceCurrency, "upstream_usage_windows": decodeUpstreamUsageWindows(rec.usageJSON), "upstream_balance_supported": rec.balanceOK, "upstream_balance_error": rec.balanceError, "upstream_balance_fetched_at": rec.balanceFetched, "groups": rec.groups, "key_count": rec.keyCount, "created_at": rec.created, "updated_at": rec.updated, "model_routes": routes[rec.id], "auto_disable": rec.autoDisable, "shared_data_only": rec.sharedDataOnly, "request_overrides": ov, "ua_pool": uaList, "upstream_path": rec.upstreamPath, "upstream_format": rec.upstreamFormat, "user_id": rec.userID, "user_email": rec.userEmail, "user_name": rec.userName})
+		data = append(data, map[string]any{"id": strconv.FormatInt(rec.id, 10), "name": rec.name, "base_url": rec.base, "models": list, "test_model": rec.testModel, "provider": rec.provider, "key_type": rec.keyType, "enabled": rec.enabled, "auto_disabled": rec.autoDisabled, "disabled_reason": rec.disabledReason, "priority": rec.priority, "weight": rec.weight, "max_concurrency": rec.maxConcurrency, "last_test_time": rec.lastChecked, "last_error": rec.lastError, "response_time_ms": totals.avgDuration, "avg_first_token_ms": totals.avgFirstToken, "used_requests": totals.usedRequests, "used_tokens": totals.usedTokens, "upstream_balance": rec.balance, "upstream_used": rec.usedBalance, "upstream_total": rec.totalBalance, "upstream_currency": rec.balanceCurrency, "upstream_usage_windows": decodeUpstreamUsageWindows(rec.usageJSON), "upstream_balance_supported": rec.balanceOK, "upstream_balance_error": rec.balanceError, "upstream_balance_fetched_at": rec.balanceFetched, "groups": rec.groups, "key_count": rec.keyCount, "created_at": rec.created, "updated_at": rec.updated, "model_routes": routes[rec.id], "auto_disable": rec.autoDisable, "shared_data_only": rec.sharedDataOnly, "request_overrides": ov, "ua_pool": uaList, "upstream_path": rec.upstreamPath, "upstream_format": rec.upstreamFormat, "user_id": rec.userID, "user_email": rec.userEmail, "user_name": rec.userName, "proxy_url": rec.proxyURL, "proxy_username": rec.proxyUsername, "has_proxy_password": rec.proxyPassword})
 	}
 	writePaged(w, data, total, page, pageSize)
 }
@@ -3380,9 +3522,10 @@ func (s *Service) testChannelKey(w http.ResponseWriter, r *http.Request) {
 	keyID := r.PathValue("keyId")
 
 	var baseURL, provider, testModel, upstreamPath, upstreamFormat string
+	var proxyURL, proxyUsername, proxyPassword string
 	var uaPool []byte
 	var autoDisable bool
-	if err := s.db.QueryRow(r.Context(), `select base_url,provider,test_model,upstream_path,upstream_format,ua_pool,auto_disable from channels where id=$1`, channelID).Scan(&baseURL, &provider, &testModel, &upstreamPath, &upstreamFormat, &uaPool, &autoDisable); err != nil {
+	if err := s.db.QueryRow(r.Context(), `select base_url,provider,test_model,upstream_path,upstream_format,ua_pool,auto_disable,proxy_url,proxy_username,proxy_password_encrypted from channels where id=$1`, channelID).Scan(&baseURL, &provider, &testModel, &upstreamPath, &upstreamFormat, &uaPool, &autoDisable, &proxyURL, &proxyUsername, &proxyPassword); err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "channel not found")
 		return
 	}
@@ -3398,9 +3541,14 @@ func (s *Service) testChannelKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not read key")
 		return
 	}
+	proxy, proxyErr := s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+	if proxyErr != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not read channel proxy")
+		return
+	}
 
 	settings := s.reliabilitySettings(r.Context())
-	status, body, latency, testErr := s.testChannelWithConfig(r.Context(), baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, parsedUAPool(uaPool), healthCheckProbeTimeout)
+	status, body, latency, testErr := s.testChannelWithConfig(r.Context(), baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, parsedUAPool(uaPool), proxy, healthCheckProbeTimeout)
 	success := testErr == nil && status >= 200 && status < 300
 	reason := healthFailureReason(status, testErr)
 
@@ -3456,10 +3604,16 @@ func (s *Service) testChannelHandler(w http.ResponseWriter, r *http.Request) {
 	channelID := r.PathValue("id")
 
 	var baseURL, provider, legacyKey, testModel, upstreamPath, upstreamFormat string
+	var proxyURL, proxyUsername, proxyPassword string
 	var uaPool []byte
 	var autoDisable bool
-	if err := s.db.QueryRow(r.Context(), `select base_url,provider,api_key,test_model,upstream_path,upstream_format,ua_pool,auto_disable from channels where id=$1`, channelID).Scan(&baseURL, &provider, &legacyKey, &testModel, &upstreamPath, &upstreamFormat, &uaPool, &autoDisable); err != nil {
+	if err := s.db.QueryRow(r.Context(), `select base_url,provider,api_key,test_model,upstream_path,upstream_format,ua_pool,auto_disable,proxy_url,proxy_username,proxy_password_encrypted from channels where id=$1`, channelID).Scan(&baseURL, &provider, &legacyKey, &testModel, &upstreamPath, &upstreamFormat, &uaPool, &autoDisable, &proxyURL, &proxyUsername, &proxyPassword); err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "channel not found")
+		return
+	}
+	proxy, proxyErr := s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+	if proxyErr != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "could not read channel proxy")
 		return
 	}
 
@@ -3508,7 +3662,7 @@ func (s *Service) testChannelHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		status, body, latency, testErr := s.testChannelWithConfig(r.Context(), baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, parsedUAPool(uaPool), healthCheckProbeTimeout)
+		status, body, latency, testErr := s.testChannelWithConfig(r.Context(), baseURL, apiKey, provider, testModel, upstreamPath, upstreamFormat, parsedUAPool(uaPool), proxy, healthCheckProbeTimeout)
 		success := testErr == nil && status >= 200 && status < 300
 		reason := healthFailureReason(status, testErr)
 		if success && settings.AutoDisableSlowSeconds > 0 && latency > time.Duration(settings.AutoDisableSlowSeconds)*time.Second {
@@ -3554,11 +3708,14 @@ func (s *Service) testChannelHandler(w http.ResponseWriter, r *http.Request) {
 	if anySuccess {
 		_, _ = s.db.Exec(r.Context(), `update channels set enabled=true,auto_disabled=false,disabled_reason='',failure_count=0,cooldown_until=null,last_error=null,last_checked_at=now(),updated_at=now() where id=$1`, channelID)
 		s.syncChannelKeyType(r.Context(), channelID)
-	} else if autoDisable {
-		_, _ = s.db.Exec(r.Context(), `update channels set enabled=false,auto_disabled=true,disabled_reason=$1,last_checked_at=now(),last_error=$1,updated_at=now() where id=$2`, channelReason, channelID)
-		s.syncChannelKeyType(r.Context(), channelID)
-		s.audit(r, "channel.auto_disabled", "channel", channelID, map[string]any{"reason": channelReason})
-		channelDisabled = true
+	} else {
+		_, _ = s.db.Exec(r.Context(), `update channels set last_checked_at=now(),last_error=$1,updated_at=now() where id=$2`, channelReason, channelID)
+		if autoDisable {
+			_, _ = s.db.Exec(r.Context(), `update channels set enabled=false,auto_disabled=true,disabled_reason=$1,last_checked_at=now(),last_error=$1,updated_at=now() where id=$2`, channelReason, channelID)
+			s.syncChannelKeyType(r.Context(), channelID)
+			s.audit(r, "channel.auto_disabled", "channel", channelID, map[string]any{"reason": channelReason})
+			channelDisabled = true
+		}
 	}
 
 	result := map[string]any{
@@ -4063,7 +4220,7 @@ func (s *Service) deleteQuotaLimit(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 func (s *Service) listLogs(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.Query(r.Context(), `select rl.request_id,coalesce(rl.user_id::text,''),coalesce(u.name,'') as user_name,coalesce(rl.api_key_id::text,''),coalesce(ak.name,'') as key_name,coalesce(rl.channel_id::text,''),coalesce(c.name,'') as channel_name,coalesce(rl.channel_key_id::text,''),coalesce(ck.name,'') as channel_key_name,coalesce(rl.group_id::text,''),coalesce(g.name,'') as group_name,rl.model,rl.status_code,coalesce(rl.prompt_tokens,0),coalesce(rl.completion_tokens,0),coalesce(rl.total_tokens,0),rl.duration_ms,rl.first_token_ms,coalesce(rl.error_code,''),case when rl.error_code is not null or rl.status_code>=400 then rl.error_detail else '' end,rl.client_ip,rl.user_agent,rl.created_at from request_logs rl left join users u on u.id=rl.user_id left join api_keys ak on ak.id=rl.api_key_id left join channels c on c.id=rl.channel_id left join channel_api_keys ck on ck.id=rl.channel_key_id left join groups g on g.id=rl.group_id where coalesce(rl.error_code,'') not in ('user_concurrency_limit','group_concurrency_limit','channel_concurrency_limit') order by rl.created_at desc limit 100`)
+	rows, err := s.db.Query(r.Context(), `select rl.request_id,coalesce(rl.user_id::text,''),coalesce(u.name,'') as user_name,coalesce(rl.api_key_id::text,''),coalesce(ak.name,'') as key_name,coalesce(rl.channel_id::text,''),coalesce(c.name,'') as channel_name,coalesce(rl.channel_key_id::text,''),coalesce(ck.name,'') as channel_key_name,coalesce(rl.group_id::text,''),coalesce(g.name,'') as group_name,rl.model,rl.status_code,coalesce(rl.prompt_tokens,0),coalesce(rl.completion_tokens,0),coalesce(rl.total_tokens,0),rl.duration_ms,rl.first_token_ms,coalesce(rl.error_code,''),case when rl.error_code is not null or rl.status_code>=400 then rl.error_detail else '' end,rl.client_ip,rl.user_agent,rl.request_path,rl.upstream_path,rl.created_at from request_logs rl left join users u on u.id=rl.user_id left join api_keys ak on ak.id=rl.api_key_id left join channels c on c.id=rl.channel_id left join channel_api_keys ck on ck.id=rl.channel_key_id left join groups g on g.id=rl.group_id where coalesce(rl.error_code,'') not in ('user_concurrency_limit','group_concurrency_limit','channel_concurrency_limit') order by rl.created_at desc limit 100`)
 	if err != nil {
 		writeError(w, 500, "internal_error", "query failed")
 		return
@@ -4071,16 +4228,16 @@ func (s *Service) listLogs(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	data := []map[string]any{}
 	for rows.Next() {
-		var requestID, userID, userName, apiKeyID, keyName, channelID, channelName, channelKeyID, channelKeyName, groupID, groupName, model, errorCode, errorDetail, clientIP, userAgent string
+		var requestID, userID, userName, apiKeyID, keyName, channelID, channelName, channelKeyID, channelKeyName, groupID, groupName, model, errorCode, errorDetail, clientIP, userAgent, requestPath, upstreamPath string
 		var prompt, completion, total any
 		var status, duration int
 		var firstTokenMs *int
 		var created any
-		if err := rows.Scan(&requestID, &userID, &userName, &apiKeyID, &keyName, &channelID, &channelName, &channelKeyID, &channelKeyName, &groupID, &groupName, &model, &status, &prompt, &completion, &total, &duration, &firstTokenMs, &errorCode, &errorDetail, &clientIP, &userAgent, &created); err != nil {
+		if err := rows.Scan(&requestID, &userID, &userName, &apiKeyID, &keyName, &channelID, &channelName, &channelKeyID, &channelKeyName, &groupID, &groupName, &model, &status, &prompt, &completion, &total, &duration, &firstTokenMs, &errorCode, &errorDetail, &clientIP, &userAgent, &requestPath, &upstreamPath, &created); err != nil {
 			continue
 		}
 		errorDetail = adminErrorDetail(errorDetail)
-		data = append(data, map[string]any{"request_id": requestID, "user_id": userID, "user_name": userName, "api_key_id": apiKeyID, "key_name": keyName, "channel_id": channelID, "channel_name": channelName, "channel_key_id": channelKeyID, "channel_key_name": channelKeyName, "group_id": groupID, "group_name": groupName, "model": model, "status_code": status, "prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total, "duration_ms": duration, "first_token_ms": firstTokenMs, "error_code": errorCode, "error_detail": errorDetail, "client_ip": clientIP, "user_agent": userAgent, "created_at": created})
+		data = append(data, map[string]any{"request_id": requestID, "user_id": userID, "user_name": userName, "api_key_id": apiKeyID, "key_name": keyName, "channel_id": channelID, "channel_name": channelName, "channel_key_id": channelKeyID, "channel_key_name": channelKeyName, "group_id": groupID, "group_name": groupName, "model": model, "status_code": status, "prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": total, "duration_ms": duration, "first_token_ms": firstTokenMs, "error_code": errorCode, "error_detail": errorDetail, "client_ip": clientIP, "user_agent": userAgent, "request_path": requestPath, "upstream_path": upstreamPath, "created_at": created})
 	}
 	writeJSON(w, 200, map[string]any{"data": data})
 }

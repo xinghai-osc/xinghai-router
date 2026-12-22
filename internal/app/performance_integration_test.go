@@ -178,6 +178,38 @@ func TestModelPerformanceIntegrationBoundariesAndVisibility(t *testing.T) {
 	if err != nil || !accessible {
 		t.Fatalf("public model accessible = %v, err = %v", accessible, err)
 	}
+	if _, err := s.db.Exec(ctx, `insert into user_groups(user_id,group_id) values($1,$2)`, userID, privateGroup); err != nil {
+		t.Fatal(err)
+	}
+	privatePayload, err := s.computeModelPerformanceAtForUser(ctx, "test-model", userID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seenPrivate := false
+	for _, group := range privatePayload.Groups {
+		if group.GroupID == privateGroup {
+			seenPrivate = true
+			if group.Requests != 1 {
+				t.Fatalf("member private requests = %d, want 1", group.Requests)
+			}
+		}
+	}
+	if !seenPrivate {
+		t.Fatalf("member payload omitted private group: %+v", privatePayload.Groups)
+	}
+	anonymousPayload, err := s.computeModelPerformanceAtForUser(ctx, "test-model", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range anonymousPayload.Groups {
+		if group.GroupID == privateGroup {
+			t.Fatalf("anonymous payload exposed private group: %+v", anonymousPayload.Groups)
+		}
+	}
+	accessible, err = s.modelPerformanceAccessibleForUser(ctx, "test-model", userID)
+	if err != nil || !accessible {
+		t.Fatalf("member private model accessible = %v, err = %v", accessible, err)
+	}
 	if _, err := s.db.Exec(ctx, `update channels set enabled=false where id=$1 or id=$2`, channels["public"], channels["ungrouped"]); err != nil {
 		t.Fatal(err)
 	}

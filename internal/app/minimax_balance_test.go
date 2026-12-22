@@ -97,18 +97,18 @@ func TestQueryMiniMaxBalanceRequest(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"total_credits":10,"used_credits":3,"remaining_credits":7,"base_resp":{"status_code":0}}`)), Request: r}, nil
 	})}
 	s := &Service{httpClient: client}
-	got, err := s.queryMiniMaxBalance(context.Background(), "_token=fake-cookie", "1234567890123456789")
+	got, err := s.queryMiniMaxBalance(context.Background(), "_token=fake-cookie", "1234567890123456789", channelProxy{})
 	if err != nil || got.Balance == nil || *got.Balance != 7 || calls != 1 {
 		t.Fatalf("balance=%+v err=%v calls=%d", got, err, calls)
 	}
 	if client.Timeout != 0 || client.CheckRedirect != nil {
 		t.Fatal("shared HTTP client was modified")
 	}
-	_, err = s.queryMiniMaxBalance(context.Background(), "_token=fake\n", "1")
+	_, err = s.queryMiniMaxBalance(context.Background(), "_token=fake\n", "1", channelProxy{})
 	if err == nil || calls != 1 {
 		t.Fatal("invalid credentials reached upstream")
 	}
-	_, err = s.queryUpstreamBalance(context.Background(), "https://untrusted.example", "fake-api-key", "minimax")
+	_, err = s.queryUpstreamBalance(context.Background(), "https://untrusted.example", "fake-api-key", "minimax", channelProxy{})
 	if err == nil || calls != 1 {
 		t.Fatal("MiniMax reached generic balance probes")
 	}
@@ -136,7 +136,7 @@ func TestQueryMiniMaxBalanceRejectsRedirectsAndTransportErrors(t *testing.T) {
 				}
 				return &http.Response{StatusCode: tc.status, Header: http.Header{"Location": []string{"https://attacker.example/?token=fake-secret-cookie"}}, Body: io.NopCloser(strings.NewReader(tc.body)), Request: r}, nil
 			})}}
-			_, err := s.queryMiniMaxBalance(context.Background(), "_token=fake-cookie", "123")
+			_, err := s.queryMiniMaxBalance(context.Background(), "_token=fake-cookie", "123", channelProxy{})
 			if err == nil || calls != 1 {
 				t.Fatalf("err=%v calls=%d", err, calls)
 			}

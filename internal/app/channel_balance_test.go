@@ -20,7 +20,7 @@ func TestQueryUpstreamBalanceUsesCreditGrants(t *testing.T) {
 	defer server.Close()
 
 	s := &Service{httpClient: server.Client()}
-	got, err := s.queryUpstreamBalance(context.Background(), server.URL, "test-key", "openai")
+	got, err := s.queryUpstreamBalance(context.Background(), server.URL, "test-key", "openai", channelProxy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestQueryUpstreamBalanceFallsBackToSubscription(t *testing.T) {
 	defer server.Close()
 
 	s := &Service{httpClient: server.Client()}
-	got, err := s.queryUpstreamBalance(context.Background(), server.URL, "test-key", "custom")
+	got, err := s.queryUpstreamBalance(context.Background(), server.URL, "test-key", "custom", channelProxy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestQueryUpstreamBalanceSupportsNewAPI(t *testing.T) {
 	defer server.Close()
 
 	s := &Service{httpClient: server.Client()}
-	got, err := s.queryUpstreamBalance(context.Background(), server.URL, "test-key", "custom")
+	got, err := s.queryUpstreamBalance(context.Background(), server.URL, "test-key", "custom", channelProxy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestQueryUpstreamBalanceSupportsDeepSeek(t *testing.T) {
 	defer server.Close()
 
 	s := &Service{httpClient: server.Client()}
-	got, err := s.queryUpstreamBalance(context.Background(), server.URL, "test-key", "deepseek")
+	got, err := s.queryUpstreamBalance(context.Background(), server.URL, "test-key", "deepseek", channelProxy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestQueryUpstreamBalanceSupportsOpenCodeGoUsage(t *testing.T) {
 	defer server.Close()
 
 	s := &Service{httpClient: server.Client()}
-	got, err := s.queryUpstreamBalance(context.Background(), server.URL+"/zen/go/v1", "test-key", "opencode_go")
+	got, err := s.queryUpstreamBalance(context.Background(), server.URL+"/zen/go/v1", "test-key", "opencode_go", channelProxy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestParseOpenCodeGoUsageRejectsMalformedOrEmptyWindows(t *testing.T) {
 
 func TestQueryUpstreamBalanceUnsupportedProvider(t *testing.T) {
 	s := &Service{httpClient: &http.Client{Timeout: time.Second}}
-	if _, err := s.queryUpstreamBalance(context.Background(), "https://example.com", "test-key", "anthropic"); err == nil {
+	if _, err := s.queryUpstreamBalance(context.Background(), "https://example.com", "test-key", "anthropic", channelProxy{}); err == nil {
 		t.Fatal("expected unsupported provider error")
 	}
 }

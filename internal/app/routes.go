@@ -42,7 +42,7 @@ func (s *Service) routes() http.Handler {
 	mux.Handle("POST /admin/reward-risk/claims/{id}/reject", s.permission("wallets.manage", s.requireRecentAuth(s.rejectRewardRiskClaim)))
 	mux.Handle("POST /admin/reward-risk/users/{id}/unban", s.permission("users.manage", s.requireRecentAuth(s.unbanRewardUser)))
 	mux.Handle("GET /model-catalog", s.optionalAccount(s.modelCatalog))
-	mux.Handle("GET /model-performance", s.ipRateLimitBy(s.performanceLimiter, s.modelPerformance))
+	mux.Handle("GET /model-performance", s.ipRateLimitBy(s.performanceLimiter, s.optionalAccount(s.modelPerformance).ServeHTTP))
 	mux.HandleFunc("GET /site-settings", s.siteSettings)
 	mux.HandleFunc("GET /notifications", s.publicNotifications)
 	mux.Handle("GET /rankings", s.ipRateLimitBy(s.rankingsLimiter, s.rankings))
@@ -324,14 +324,14 @@ func (s *Service) requestID(next http.Handler) http.Handler {
 			if len(ua) > 256 {
 				ua = ua[:256]
 			}
-			ctx = context.WithValue(ctx, clientInfoKey{}, clientInfo{ip: clientIP(r), userAgent: ua})
+			ctx = context.WithValue(ctx, clientInfoKey{}, clientInfo{ip: clientIP(r), userAgent: ua, path: r.URL.Path})
 		} else {
 			meta := requestMetadata(r)
 			ua := meta.userAgent
 			if len(ua) > 256 {
 				ua = ua[:256]
 			}
-			ctx = context.WithValue(ctx, clientInfoKey{}, clientInfo{ip: meta.clientIP, userAgent: ua})
+			ctx = context.WithValue(ctx, clientInfoKey{}, clientInfo{ip: meta.clientIP, userAgent: ua, path: r.URL.Path})
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -350,6 +350,7 @@ type clientInfoKey struct{}
 type clientInfo struct {
 	ip        string
 	userAgent string
+	path      string
 }
 
 func clientInfoFromContext(ctx context.Context) clientInfo {

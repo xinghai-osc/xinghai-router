@@ -170,14 +170,14 @@ func parseOpenCodeGoUsage(body []byte) ([]upstreamUsageWindow, error) {
 	return windows, nil
 }
 
-func (s *Service) queryOpenCodeGoUsage(ctx context.Context, baseURL, apiKey string) (upstreamBalance, error) {
+func (s *Service) queryOpenCodeGoUsage(ctx context.Context, baseURL, apiKey string, proxy channelProxy) (upstreamBalance, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, balanceURL(baseURL, "/usage"), nil)
 	if err != nil {
 		return upstreamBalance{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
-	resp, err := s.httpClient.Do(req)
+	resp, err := channelProxyClient(s.httpClient, proxy).Do(req)
 	if err != nil {
 		return upstreamBalance{}, err
 	}
@@ -196,7 +196,7 @@ func (s *Service) queryOpenCodeGoUsage(ctx context.Context, baseURL, apiKey stri
 	return upstreamBalance{Currency: "usage", UsageWindows: windows, UsageSupported: true}, nil
 }
 
-func (s *Service) queryUpstreamBalance(ctx context.Context, baseURL, apiKey, provider string) (upstreamBalance, error) {
+func (s *Service) queryUpstreamBalance(ctx context.Context, baseURL, apiKey, provider string, proxy channelProxy) (upstreamBalance, error) {
 	if provider == "minimax" {
 		return upstreamBalance{}, fmt.Errorf("MiniMax balance queries require separate login credentials")
 	}
@@ -204,7 +204,7 @@ func (s *Service) queryUpstreamBalance(ctx context.Context, baseURL, apiKey, pro
 		return upstreamBalance{}, fmt.Errorf("balance query is not supported for %s", provider)
 	}
 	if provider == "opencode_go" {
-		return s.queryOpenCodeGoUsage(ctx, baseURL, apiKey)
+		return s.queryOpenCodeGoUsage(ctx, baseURL, apiKey, proxy)
 	}
 	// New API/One API and OpenCode-compatible deployments commonly expose one
 	// of these account endpoints in addition to the OpenAI billing endpoints.
@@ -220,7 +220,7 @@ func (s *Service) queryUpstreamBalance(ctx context.Context, baseURL, apiKey, pro
 			return upstreamBalance{}, err
 		}
 		req.Header.Set("Authorization", "Bearer "+apiKey)
-		resp, err := s.httpClient.Do(req)
+		resp, err := channelProxyClient(s.httpClient, proxy).Do(req)
 		if err != nil {
 			return upstreamBalance{}, err
 		}
@@ -251,25 +251,36 @@ func (s *Service) queryUpstreamBalance(ctx context.Context, baseURL, apiKey, pro
 
 func (s *Service) refreshChannelBalance(ctx context.Context, channelID string, keyID *string) (upstreamBalance, error) {
 	var baseURL, provider, encrypted string
+	var proxyURL, proxyUsername, proxyPassword string
 	var selectedKey *string
-	query := `select c.base_url,c.provider,k.key_encrypted,k.id::text from channels c join channel_api_keys k on k.channel_id=c.id and k.enabled where c.id=$1 order by k.priority desc nulls last,k.created_at limit 1`
+	query := `select c.base_url,c.provider,k.key_encrypted,k.id::text,c.proxy_url,c.proxy_username,c.proxy_password_encrypted from channels c join channel_api_keys k on k.channel_id=c.id and k.enabled where c.id=$1 order by k.priority desc nulls last,k.created_at limit 1`
 	args := []any{channelID}
 	if keyID != nil && strings.TrimSpace(*keyID) != "" {
-		query = `select c.base_url,c.provider,k.key_encrypted,k.id::text from channels c join channel_api_keys k on k.channel_id=c.id where c.id=$1 and k.id=$2`
+		query = `select c.base_url,c.provider,k.key_encrypted,k.id::text,c.proxy_url,c.proxy_username,c.proxy_password_encrypted from channels c join channel_api_keys k on k.channel_id=c.id where c.id=$1 and k.id=$2`
 		args = append(args, *keyID)
 	}
-	if err := s.db.QueryRow(ctx, query, args...).Scan(&baseURL, &provider, &encrypted, &selectedKey); err != nil {
+	if err := s.db.QueryRow(ctx, query, args...).Scan(&baseURL, &provider, &encrypted, &selectedKey, &proxyURL, &proxyUsername, &proxyPassword); err != nil {
 		return upstreamBalance{}, fmt.Errorf("channel key not found")
 	}
 	var b upstreamBalance
 	var err error
 	if provider == "minimax" {
-		b, err = s.queryMiniMaxChannelBalance(ctx, channelID)
+		proxy, proxyErr := s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+		if proxyErr != nil {
+			err = proxyErr
+		} else {
+			b, err = s.queryMiniMaxChannelBalance(ctx, channelID, proxy)
+		}
 	} else {
 		var apiKey string
 		apiKey, err = channelKeyValue(s.cfg.EncryptionKey, encrypted)
 		if err == nil {
-			b, err = s.queryUpstreamBalance(ctx, baseURL, apiKey, provider)
+			proxy, proxyErr := s.channelProxyValue(proxyURL, proxyUsername, proxyPassword)
+			if proxyErr != nil {
+				err = proxyErr
+			} else {
+				b, err = s.queryUpstreamBalance(ctx, baseURL, apiKey, provider, proxy)
+			}
 		}
 	}
 	if err != nil {

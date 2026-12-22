@@ -160,7 +160,7 @@ func TestMiniMaxVideoTaskResponses(t *testing.T) {
 		w := httptest.NewRecorder()
 		body := `{"task":{"id":"upstream","model":"MiniMax-H3","status":"succeeded","duration":5,"content":{"url":"https://cdn.example.test/video.mp4"},"usage":{"total_seconds":5},"extra":9007199254740993}}`
 		resp := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}
-		status, err := s.writeMiniMaxVideoTask(w, r, resp, "video_local", "upstream", "public-video", false)
+		status, err := s.writeMiniMaxVideoTask(w, r, resp, "video_local", "upstream", "public-video", false, channelProxy{})
 		if err != nil || status != 200 || strings.Contains(w.Body.String(), `"upstream"`) || !strings.Contains(w.Body.String(), "video_local") || !strings.Contains(w.Body.String(), "public-video") {
 			t.Fatalf("native=%v status=%d body=%s err=%v", native, status, w.Body.String(), err)
 		}
@@ -183,7 +183,7 @@ func TestMiniMaxVideoTaskResponses(t *testing.T) {
 	r := httptest.NewRequest(http.MethodDelete, "/v2/video_generation/video_local", nil)
 	w := httptest.NewRecorder()
 	resp := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"task_id":"upstream","status":"cancelled","action":"cancelled"}`))}
-	if status, err := s.writeMiniMaxVideoTask(w, r, resp, "video_local", "upstream", "public-video", false); err != nil || status != 200 || strings.Contains(w.Body.String(), "upstream") {
+	if status, err := s.writeMiniMaxVideoTask(w, r, resp, "video_local", "upstream", "public-video", false, channelProxy{}); err != nil || status != 200 || strings.Contains(w.Body.String(), "upstream") {
 		t.Fatalf("delete=%s err=%v", w.Body.String(), err)
 	}
 }
@@ -205,7 +205,7 @@ func TestMiniMaxVideoDownloadOmitsCredentials(t *testing.T) {
 	r.Header.Set("Cookie", "_token=fake-login")
 	r.Header.Set("Range", "bytes=1-3")
 	w := httptest.NewRecorder()
-	status, err := s.writeMiniMaxVideoContent(w, r, server.URL)
+	status, err := s.writeMiniMaxVideoContent(w, r, server.URL, channelProxy{})
 	if err != nil || status != 206 || !bytes.Equal(w.Body.Bytes(), []byte{1, 2, 3}) {
 		t.Fatalf("status=%d err=%v", status, err)
 	}

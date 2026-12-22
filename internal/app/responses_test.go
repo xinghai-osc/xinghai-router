@@ -125,6 +125,59 @@ func TestResponsesRequestToChatCompletions(t *testing.T) {
 	}
 }
 
+func TestRewriteResponsesBodyNormalizesFunctionCallOutputs(t *testing.T) {
+	body := []byte(`{
+		"model":"m",
+		"input":[
+			{"type":"message","role":"user","content":"0"},
+			{"type":"message","role":"user","content":"1"},
+			{"type":"message","role":"user","content":"2"},
+			{"type":"message","role":"user","content":"3"},
+			{"type":"message","role":"user","content":"4"},
+			{"type":"message","role":"user","content":"5"},
+			{"type":"message","role":"user","content":"6"},
+			{"type":"function_call_output","call_id":"call_text","output":{"type":"text","value":"done"}},
+			{"type":"function_call_output","call_id":"call_json","output":{"type":"json","value":{"city":"Tokyo"}}},
+			{"type":"function_call_output","call_id":"call_object","output":{"stdout":"ok","exit_code":0}},
+			{"type":"function_call_output","call_id":"call_array","output":[{"type":"input_text","text":"kept"}]},
+			{"type":"function_call_output","call_id":"call_string","output":"unchanged"}
+		]
+	}`)
+	got := rewriteResponsesBody(body, "", "m")
+	var payload map[string]any
+	if err := json.Unmarshal(got, &payload); err != nil {
+		t.Fatalf("rewritten body is invalid JSON: %v", err)
+	}
+	input, ok := payload["input"].([]any)
+	if !ok || len(input) != 12 {
+		t.Fatalf("input = %#v, want 12 items", payload["input"])
+	}
+	output := func(index int) any {
+		return input[index].(map[string]any)["output"]
+	}
+	if got := output(7); got != "done" {
+		t.Fatalf("input[7].output = %#v, want done", got)
+	}
+	if got := output(8); got != `{"city":"Tokyo"}` {
+		t.Fatalf("JSON output = %#v, want JSON text", got)
+	}
+	if got := output(9); got != `{"exit_code":0,"stdout":"ok"}` {
+		t.Fatalf("object output = %#v, want JSON text", got)
+	}
+	parts, ok := output(10).([]any)
+	if !ok || len(parts) != 1 || parts[0].(map[string]any)["text"] != "kept" {
+		t.Fatalf("array output changed: %#v", output(10))
+	}
+	if got := output(11); got != "unchanged" {
+		t.Fatalf("string output = %#v, want unchanged", got)
+	}
+
+	clean := []byte(`{"model":"m","input":[{"type":"function_call_output","call_id":"call_1","output":"ok"}]}`)
+	if got := string(rewriteResponsesBody(clean, "", "m")); got != string(clean) {
+		t.Fatalf("valid tool output must pass through unchanged: %s", got)
+	}
+}
+
 func TestResponsesAdditionalToolsAreReturned(t *testing.T) {
 	body := []byte(`{
 		"model":"m",

@@ -271,6 +271,8 @@ export default {
   completionTokens: '输出',
   totalTokens: '合计',
   requestId: '请求 ID',
+  requestPath: '请求路径',
+  upstreamPathLabel: '转发路径',
   keyUsed: '密钥',
   subscriptionCovered: '使用订阅',
   duration: '总耗时',

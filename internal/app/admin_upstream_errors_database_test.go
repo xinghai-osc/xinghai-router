@@ -36,6 +36,54 @@ func TestAdminLogsPreserveUpstreamFailureDetails(t *testing.T) {
 	}
 }
 
+func TestAdminChannelTestRefreshesFailureResult(t *testing.T) {
+	s := channelCredentialDatabase(t)
+	requestNumber := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requestNumber++
+		message := "first failure"
+		if requestNumber > 1 {
+			message = "second failure"
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"` + message + `"}}`))
+	}))
+	defer upstream.Close()
+	s.httpClient = upstream.Client()
+	channelID := channelCredentialInsert(t, s, "admin-refresh-test", "fake-provider-key")
+	ctx := context.Background()
+	if _, err := s.db.Exec(ctx, `update channels set base_url=$1,auto_disable=false where id=$2`, upstream.URL, channelID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, `insert into channel_api_keys(id,channel_id,name,key_encrypted) values(gen_random_uuid(),$1,'test',$2)`, channelID, "fake-provider-key"); err != nil {
+		t.Fatal(err)
+	}
+
+	test := func() string {
+		w := channelCredentialRequest(t, s.testChannelHandler, "", map[string]string{"id": channelID}, 200)
+		var result struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		var lastError string
+		if err := s.db.QueryRow(ctx, `select last_error from channels where id=$1`, channelID).Scan(&lastError); err != nil {
+			t.Fatal(err)
+		}
+		if lastError != result.Reason {
+			t.Fatalf("stored channel reason=%s, response reason=%s", lastError, result.Reason)
+		}
+		return lastError
+	}
+
+	first := test()
+	second := test()
+	if first == second || !strings.Contains(first, "first failure") || !strings.Contains(second, "second failure") {
+		t.Fatalf("channel failure results did not refresh: first=%s second=%s", first, second)
+	}
+}
+
 func TestAdminChannelTestsPreserveUpstreamFailureDetails(t *testing.T) {
 	s := channelCredentialDatabase(t)
 	const secret = "fake-provider-key"

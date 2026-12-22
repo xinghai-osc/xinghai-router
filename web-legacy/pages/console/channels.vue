@@ -285,12 +285,16 @@ const form = reactive({
   delete_fields: '',
   set_fields: '',
   ua_pool: '',
+  proxy_url: '',
+  proxy_username: '',
+  proxy_password: '',
 })
 
 const keyDraft = ref('')
 const keyInputError = ref('')
 const keyChips = computed(() => parseApiKeys(form.api_keys))
 const savedKeyCount = computed(() => channels.data.value.data.find(channel => channel.id === editingId.value)?.key_count ?? 0)
+const savedProxyPassword = computed(() => channels.data.value.data.find(channel => channel.id === editingId.value)?.has_proxy_password ?? false)
 
 function addKey() {
   keyInputError.value = ''
@@ -478,6 +482,9 @@ function openCreate() {
   form.delete_fields = ''
   form.set_fields = ''
   form.ua_pool = ''
+  form.proxy_url = ''
+  form.proxy_username = ''
+  form.proxy_password = ''
   dialogOpen.value = true
 }
 
@@ -505,6 +512,9 @@ function openEdit(channel: Channel) {
   const setFields = channel.request_overrides?.set ?? {}
   form.set_fields = Object.keys(setFields).length ? JSON.stringify(setFields, null, 2) : ''
   form.ua_pool = (channel.ua_pool ?? []).join('\n')
+  form.proxy_url = channel.proxy_url ?? ''
+  form.proxy_username = channel.proxy_username ?? ''
+  form.proxy_password = ''
   dialogOpen.value = true
 }
 
@@ -582,6 +592,23 @@ function validateBaseUrl(value: string): string {
   return ''
 }
 
+function validateProxyUrl(value: string): string {
+  if (!value) return ''
+  if (new TextEncoder().encode(value).length > 2048) return t('admin.proxyUrlInvalid')
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return t('admin.proxyUrlInvalid')
+  }
+  if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(parsed.protocol)) return t('admin.proxyUrlInvalid')
+  if (parsed.username || parsed.password) return t('admin.proxyUrlCredentials')
+  if (!parsed.port) return t('admin.proxyUrlPort')
+  if (parsed.pathname !== '' && parsed.pathname !== '/') return t('admin.proxyUrlInvalid')
+  if (parsed.search || parsed.hash) return t('admin.proxyUrlInvalid')
+  return ''
+}
+
 async function fetchModels() {
   if (keyDraft.value.trim()) addKey()
   if (keyInputError.value) { formError.value = keyInputError.value; return }
@@ -594,7 +621,7 @@ async function fetchModels() {
 
   fetching.value = true
   try {
-    const result = await endpoints.fetchChannelModels(baseUrl, apiKey, form.upstream_format, form.provider)
+    const result = await endpoints.fetchChannelModels(baseUrl, apiKey, form.upstream_format, form.provider, form.proxy_url.trim(), form.proxy_username.trim(), form.proxy_password, editingId.value || undefined)
     form.models = result.models.join('\n')
     toast.success(t('admin.fetchModelsDone', { count: result.models.length }))
   } catch (cause) {
@@ -614,6 +641,24 @@ async function save() {
   const baseUrl = form.base_url.trim().replace(/\/+$/, '')
   const urlError = validateBaseUrl(baseUrl)
   if (urlError) { formError.value = urlError; return }
+
+  const proxyUrl = form.proxy_url.trim()
+  const proxyUrlError = validateProxyUrl(proxyUrl)
+  if (proxyUrlError) { formError.value = proxyUrlError; return }
+  const proxyUsername = form.proxy_username.trim()
+  const proxyPassword = form.proxy_password
+  if (!proxyUrl && (proxyUsername || proxyPassword)) {
+    formError.value = t('admin.proxyCredentialsRequireUrl')
+    return
+  }
+  if (proxyUrl && !proxyUsername && proxyPassword) {
+    formError.value = t('admin.proxyPasswordNeedsUsername')
+    return
+  }
+  if (proxyUsername.length > 256 || new TextEncoder().encode(proxyPassword).length > 2048) {
+    formError.value = t('admin.proxyCredentialsInvalid')
+    return
+  }
 
   const models = parseModels(form.models)
   if (!models.length) { formError.value = t('admin.modelsRequired'); return }
@@ -682,6 +727,11 @@ async function save() {
     upstream_format: form.upstream_format,
     request_overrides: { delete: overrideFields, set: overrideSet },
     ua_pool: uaPool,
+    proxy_url: proxyUrl,
+    proxy_username: proxyUrl ? proxyUsername : '',
+  }
+  if (!editingId.value || proxyPassword) {
+    payload.proxy_password = proxyPassword
   }
   if (form.user_email.trim()) {
     payload.user_email = form.user_email.trim()
@@ -1122,6 +1172,9 @@ function quotaUsageForWindow(window: string) {
                   <UiTooltip v-if="channel.auto_disabled" :content="channel.disabled_reason || t('admin.autoDisabled')">
                     <UiBadge tone="warn" dot>{{ t('admin.autoDisabled') }}</UiBadge>
                   </UiTooltip>
+                  <UiTooltip v-if="channel.proxy_url" :content="sensitiveVisible ? t('admin.proxyConfigured', { url: channel.proxy_url }) : '••••'">
+                    <UiBadge tone="outline">{{ t('admin.proxyBadge') }}</UiBadge>
+                  </UiTooltip>
                 </div>
               </td>
               <td>
@@ -1256,6 +1309,22 @@ function quotaUsageForWindow(window: string) {
 
         <UiField :label="t('admin.baseUrl')" :hint="t('admin.baseUrlHint')" required>
           <UiInput v-model="form.base_url" mono :placeholder="t('admin.baseUrlPlaceholder')" />
+        </UiField>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UiField :label="t('admin.proxyUrl')" :hint="t('admin.proxyUrlHint')">
+            <UiInput v-model="form.proxy_url" mono :placeholder="t('admin.proxyUrlPlaceholder')" />
+          </UiField>
+          <UiField :label="t('admin.proxyUsername')" :hint="t('admin.proxyUsernameHint')">
+            <UiInput v-model="form.proxy_username" mono autocomplete="off" :placeholder="t('admin.proxyUsernamePlaceholder')" />
+          </UiField>
+        </div>
+
+        <UiField
+          :label="t('admin.proxyPassword')"
+          :hint="editingId && savedProxyPassword ? t('admin.proxyPasswordKeepHint') : t('admin.proxyPasswordHint')"
+        >
+          <UiInput v-model="form.proxy_password" type="password" autocomplete="new-password" :placeholder="t('admin.proxyPasswordPlaceholder')" />
         </UiField>
 
         <div class="grid gap-4 sm:grid-cols-2">

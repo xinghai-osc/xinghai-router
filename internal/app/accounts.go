@@ -808,7 +808,7 @@ func (s *Service) accountUsage(w http.ResponseWriter, r *http.Request) {
 
 	// With filters the client expects the full matching set; without them keep
 	// the original recent-100 default.
-	query := `select rl.request_id,rl.model,coalesce(rl.prompt_tokens,0),coalesce(ur.cached_prompt_tokens,0),coalesce(rl.completion_tokens,0),coalesce(ur.cost,0),case when ur.status is not null then ur.status when rl.status_code>=400 or rl.error_code is not null then 'failed' else 'success' end,rl.created_at,rl.client_ip,rl.user_agent,case when rl.error_code is not null or rl.status_code>=400 then rl.error_detail else '' end,coalesce(ak.name,''),rl.subscription_covered,rl.duration_ms,rl.first_token_ms,coalesce(coalesce(g.display_name, g.name),''),coalesce(ur.usage_facts,'{}'::jsonb),coalesce(ur.billing_snapshot,'{}'::jsonb)` + from + ` order by rl.created_at desc`
+	query := `select rl.request_id,rl.model,coalesce(rl.prompt_tokens,0),coalesce(ur.cached_prompt_tokens,0),coalesce(rl.completion_tokens,0),coalesce(ur.cost,0),case when ur.status is not null then ur.status when rl.status_code>=400 or rl.error_code is not null then 'failed' else 'success' end,rl.created_at,rl.client_ip,rl.user_agent,case when rl.error_code is not null or rl.status_code>=400 then rl.error_detail else '' end,coalesce(ak.name,''),rl.subscription_covered,rl.duration_ms,rl.first_token_ms,coalesce(coalesce(g.display_name, g.name),''),coalesce(ur.usage_facts,'{}'::jsonb),coalesce(ur.billing_snapshot,'{}'::jsonb),rl.request_path,rl.upstream_path` + from + ` order by rl.created_at desc`
 	if limited {
 		query += " limit 100"
 	}
@@ -820,14 +820,14 @@ func (s *Service) accountUsage(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	data := []map[string]any{}
 	for rows.Next() {
-		var requestID, model, status, clientIP, userAgent, errorDetail, keyName, groupName string
+		var requestID, model, status, clientIP, userAgent, errorDetail, keyName, groupName, requestPath, upstreamPath string
 		var prompt, cached, completion, durationMs int
 		var firstTokenMs *int
 		var subscriptionCovered bool
 		var cost, created any
 		var facts, snapshot json.RawMessage
-		if rows.Scan(&requestID, &model, &prompt, &cached, &completion, &cost, &status, &created, &clientIP, &userAgent, &errorDetail, &keyName, &subscriptionCovered, &durationMs, &firstTokenMs, &groupName, &facts, &snapshot) == nil {
-			data = append(data, map[string]any{"request_id": requestID, "model": model, "prompt_tokens": prompt, "cached_prompt_tokens": cached, "completion_tokens": completion, "cost": cost, "status": status, "created_at": created, "client_ip": clientIP, "user_agent": userAgent, "error": errorDetail, "key_name": keyName, "subscription": subscriptionCovered, "duration_ms": durationMs, "first_token_ms": firstTokenMs, "group_name": groupName, "usage_facts": facts, "billing_snapshot": snapshot})
+		if rows.Scan(&requestID, &model, &prompt, &cached, &completion, &cost, &status, &created, &clientIP, &userAgent, &errorDetail, &keyName, &subscriptionCovered, &durationMs, &firstTokenMs, &groupName, &facts, &snapshot, &requestPath, &upstreamPath) == nil {
+			data = append(data, map[string]any{"request_id": requestID, "model": model, "prompt_tokens": prompt, "cached_prompt_tokens": cached, "completion_tokens": completion, "cost": cost, "status": status, "created_at": created, "client_ip": clientIP, "user_agent": userAgent, "error": errorDetail, "key_name": keyName, "subscription": subscriptionCovered, "duration_ms": durationMs, "first_token_ms": firstTokenMs, "group_name": groupName, "usage_facts": facts, "billing_snapshot": snapshot, "request_path": requestPath, "upstream_path": upstreamPath})
 		}
 	}
 	if err := rows.Err(); err != nil {
