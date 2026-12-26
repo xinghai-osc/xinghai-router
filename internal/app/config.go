@@ -85,6 +85,13 @@ func isInsecureEncryptionKey(key string) bool {
 
 func LoadConfig() (Config, error) {
 	c := Config{DatabaseURL: os.Getenv("DATABASE_URL"), RedisURL: os.Getenv("REDIS_URL"), EncryptionKey: os.Getenv("ENCRYPTION_KEY"), ListenAddr: env("LISTEN_ADDR", ":8080"), RateLimitPerMinute: 60, IPRateLimitPerMinute: envInt("IP_RATE_LIMIT_PER_MINUTE", 10), DBMaxConns: envInt("DB_MAX_CONNS", 0), TrustedProxies: strings.TrimSpace(os.Getenv("TRUSTED_PROXIES")), GeetestCaptchaID: os.Getenv("GEETEST_CAPTCHA_ID"), GeetestCaptchaKey: os.Getenv("GEETEST_CAPTCHA_KEY"), CaptchaProvider: strings.ToLower(strings.TrimSpace(os.Getenv("CAPTCHA_PROVIDER"))), CorptchaSiteID: os.Getenv("CORPTCHA_SITE_ID"), CorptchaSecret: os.Getenv("CORPTCHA_SECRET"), SMTPHost: os.Getenv("SMTP_HOST"), SMTPPort: env("SMTP_PORT", "465"), SMTPUsername: os.Getenv("SMTP_USERNAME"), SMTPPassword: os.Getenv("SMTP_PASSWORD"), SMTPFrom: os.Getenv("SMTP_FROM"), ConversationCacheDir: env("CONVERSATION_CACHE_DIR", "data/conversations"), LocalPromptCache: envBool("LOCAL_PROMPT_CACHE", true), LocalPromptCacheSize: envInt("LOCAL_PROMPT_CACHE_SIZE", 4096), BootstrapAdminEmail: strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_EMAIL"))), BootstrapAdminName: strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_NAME")), BootstrapAdminPass: os.Getenv("BOOTSTRAP_ADMIN_PASSWORD")}
+	if raw := strings.TrimSpace(os.Getenv("API_KEY_RATE_LIMIT_PER_MINUTE")); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || n <= 0 {
+			return c, fmt.Errorf("API_KEY_RATE_LIMIT_PER_MINUTE must be a positive 32-bit integer")
+		}
+		c.RateLimitPerMinute = int(n)
+	}
 	var err error
 	c.nodeDeploymentTargets, err = parseNodeDeploymentTargets(os.Getenv("NODE_DEPLOYMENT_TARGETS"))
 	if err != nil {

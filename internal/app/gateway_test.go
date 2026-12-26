@@ -29,6 +29,38 @@ func TestRequestServiceTier(t *testing.T) {
 	}
 }
 
+func TestResolveServiceTier(t *testing.T) {
+	prices := map[string]ServiceTierPrice{"fast": {InputPerMillion: 5}, "free": {}}
+	for _, test := range []struct {
+		requested string
+		prices    map[string]ServiceTierPrice
+		want      string
+		strip     bool
+	}{
+		{"fast", nil, "", true},
+		{" PRIORITY ", prices, "", true},
+		{" FAST ", prices, "fast", false},
+		{"free", prices, "free", false},
+		{"auto", nil, "", false},
+		{"default", nil, "", false},
+		{"", nil, "", false},
+	} {
+		scan := gatewayRequestScan{ServiceTier: test.requested}
+		tier, strip := scan.resolveServiceTier(test.prices)
+		if tier != test.want || strip != test.strip {
+			t.Errorf("resolveServiceTier(%q) = %q, strip=%v; want %q, strip=%v", test.requested, tier, strip, test.want, test.strip)
+		}
+	}
+}
+
+func TestStripServiceTierPreservesOtherFields(t *testing.T) {
+	body := []byte(`{"service_tier":"priority","metadata":{"service_tier":"keep","id":9007199254740993}}`)
+	got := applyRequestOverrides(body, channelRequestOverrides{Delete: []string{"service_tier"}})
+	if string(got) != `{"metadata":{"service_tier":"keep","id":9007199254740993}}` {
+		t.Fatalf("unexpected request after stripping service_tier: %s", got)
+	}
+}
+
 func TestGatewayReasoningEfforts(t *testing.T) {
 	configured, ok := gatewayReasoningEfforts("any-model", []byte(`{"supported_levels":["low","high"],"default_level":"high"}`))
 	if !ok || configured["default_level"] != "high" {
@@ -523,6 +555,24 @@ func TestApplyRequestOverrides(t *testing.T) {
 	}
 }
 
+func TestChannelServiceTierOverride(t *testing.T) {
+	overrides := channelRequestOverrides{
+		Delete: []string{"service_tier"},
+		Set:    map[string]any{"service_tier": "priority", "other": true},
+	}
+	if err := validRequestOverrides(&overrides); err != nil {
+		t.Fatal(err)
+	}
+	media := overrides.withoutServiceTier()
+	if _, ok := media.Set["service_tier"]; ok || media.Set["other"] != true {
+		t.Fatalf("unexpected media overrides: %+v", media)
+	}
+	got := applyRequestOverrides([]byte(`{"service_tier":"flex"}`), overrides)
+	if string(got) != `{"other":true,"service_tier":"priority"}` {
+		t.Fatalf("unexpected upstream body: %s", got)
+	}
+}
+
 func TestValidRequestOverrides(t *testing.T) {
 	if err := validRequestOverrides(nil); err != nil {
 		t.Fatalf("nil must be valid: %v", err)
@@ -539,6 +589,9 @@ func TestValidRequestOverrides(t *testing.T) {
 		{Delete: []string{strings.Repeat("a", 101)}},
 		{Set: map[string]any{"": 1}},
 		{Set: map[string]any{strings.Repeat("a", 101): 1}},
+		{Set: map[string]any{"service_tier": false}},
+		{Set: map[string]any{"service_tier": "bad tier"}},
+		{Set: map[string]any{"service_tier": strings.Repeat("x", 33)}},
 	} {
 		if err := validRequestOverrides(ov); err == nil {
 			t.Fatalf("invalid config must be rejected: %+v", ov)

@@ -428,7 +428,19 @@ Use this before exposing the stack on a public host.
 
 1. Compose requires `REDIS_PASSWORD` and injects `REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0` so API-key and auth rate limits are shared across router replicas. Without Redis the limiter is process-local.
 2. Horizontal scaling: run multiple router replicas behind the proxy only when Redis-backed limiting is enabled; wallet reservation already lives in PostgreSQL.
-	3. Auth endpoints are rate-limited by IP and email with stricter per-minute budgets than API keys: login 10, register 5, email-code 5 (API-key gateway still uses `RateLimitPerMinute`, default 60).
+3. `API_KEY_RATE_LIMIT_PER_MINUTE` sets the gateway budget per API key (positive integer, default 60). Use the same value on all replicas. It does not change the login, registration, or email-code limits (10, 5, and 5 per minute), wallet checks, or user/group/channel concurrency limits.
+4. Size `DB_MAX_CONNS` per replica within the PostgreSQL connection budget. Successful wallet requests send the request log and settlement in one synchronous database batch. To keep the pool responsive for new requests, the gateway limits competing settlement batches to the pool size. After 100 ms waiting for a slot, a batch goes directly to the pool rather than skipping settlement.
+5. Requests spending from one wallet compete for a single PostgreSQL row. Each router replica normally admits five reservation writes and two settlement/release writes per wallet at a time, before taking a database connection. These slots are not held while streaming. After one second of contention a writer falls back to normal database admission. Balance checks, holds, and idempotent settlement are always enforced by PostgreSQL, including across replicas.
+
+### Benchmark the gateway
+
+Set `TEST_DATABASE_URL` to an isolated PostgreSQL test URL with `CREATEDB` and run:
+
+```sh
+go test ./internal/app -v -run '^$' -bench '^BenchmarkGateway(Concurrent|SharedWallet)Stream$' -benchtime=4096x -count=3 -benchmem
+```
+
+Each benchmark creates a temporary database, uses a 16-connection pool, and runs 64 and 256 HTTP clients against a local streaming upstream (128 output tokens with no generation delay). `Concurrent` gives each client a separate wallet. `SharedWallet` sends every request through the same API key and wallet. Both use a high in-memory test rate limit. Compare client time to first text, P95 completion time, and aggregate throughput including synchronous settlement. Pool metrics include background writes but exclude local queue time. The final counts include warm-up and calibration requests. Content audits are best-effort and use a separate bounded queue. The benchmark checks request logs, usage snapshots, charges, and reserved balances. These numbers are not estimates of provider generation speed or production capacity.
 
 ### Operations
 
@@ -438,7 +450,7 @@ Use this before exposing the stack on a public host.
 
 ### Known production limits
 
-- Streaming (SSE) responses are not settled against the wallet and do not hold wallet `reserved` balance; only non-stream requests reserve and bill tokens. Do not rely on stream traffic for metered revenue until upstream usage events are normalized.
+- Streaming (SSE) requests using wallet billing reserve funds before contacting the provider. Complete usage is settled when the stream closes; missing or incomplete usage is recorded without a wallet charge, and the unused hold is released.
 - Browser payment return URLs never credit balances; only the signed `epay/notify` callback does (idempotent on `order_no`).
 
 ## Verify

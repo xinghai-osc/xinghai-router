@@ -39,6 +39,8 @@ type promptCacheEntry struct {
 	stored time.Time
 }
 
+const maxPromptKeyBytes = 1 << 20
+
 func newPromptPrefixCache(enabled bool, size int) *promptPrefixCache {
 	max := size
 	if max < 1 || max > 1<<16 {
@@ -95,7 +97,7 @@ func (c *promptPrefixCache) cached(model, normalized string, promptTokens int64)
 // billed partly at the cached-input rate. It records the base prompt's full
 // token count, not the estimate.
 func (c *promptPrefixCache) store(model, normalized string, tokens int64) {
-	if c == nil || !c.enabled || normalized == "" || len(normalized) > 1<<20 {
+	if c == nil || !c.enabled || normalized == "" || len(normalized) > maxPromptKeyBytes {
 		return
 	}
 	c.mu.Lock()
@@ -120,19 +122,38 @@ func (c *promptPrefixCache) store(model, normalized string, tokens int64) {
 // Requests without messages (or non-JSON bodies) yield "" and are not cached.
 func normalizedPrompt(body []byte) string {
 	var payload struct {
-		Messages []json.RawMessage `json:"messages"`
+		Messages promptMessages `json:"messages"`
 	}
-	if json.Unmarshal(body, &payload) != nil || len(payload.Messages) == 0 {
+	if json.Unmarshal(body, &payload) != nil {
 		return ""
 	}
-	var parts []string
-	for _, m := range payload.Messages {
-		if !json.Valid(m) {
-			return ""
-		}
-		parts = append(parts, collapseWhitespace(string(m)))
+	return string(payload.Messages)
+}
+
+type promptMessages string
+
+var promptBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
+func (p *promptMessages) UnmarshalJSON(raw []byte) error {
+	*p = ""
+	if len(raw) < 2 || raw[0] != '[' {
+		return nil
 	}
-	return strings.Join(parts, ",")
+	compact := promptBuffers.Get().(*bytes.Buffer)
+	defer func() {
+		if compact.Cap() <= 128<<10 {
+			clear(compact.Bytes()[:compact.Cap()])
+			compact.Reset()
+			promptBuffers.Put(compact)
+		}
+	}()
+	if err := json.Compact(compact, raw); err != nil {
+		return err
+	}
+	if compact.Len()-2 <= maxPromptKeyBytes {
+		*p = promptMessages(compact.Bytes()[1 : compact.Len()-1])
+	}
+	return nil
 }
 
 func collapseWhitespace(s string) string {

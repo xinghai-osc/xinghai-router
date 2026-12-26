@@ -122,6 +122,10 @@ func TestIntegrationClusterGatewayRejectionReleasesReservation(t *testing.T) {
 			if held != 0 {
 				t.Fatalf("reservation leaked: %v", held)
 			}
+			var entries int
+			if err := db.QueryRow(t.Context(), `select count(*) from wallet_ledger where request_id=$1`, requestID).Scan(&entries); err != nil || entries != 0 {
+				t.Fatalf("rejected request touched the wallet: entries=%d err=%v", entries, err)
+			}
 		})
 	}
 }
@@ -147,10 +151,10 @@ func TestIntegrationChannelConcurrencyAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	var primaryID, fallbackID int64
-	if err := db.QueryRow(context.Background(), `insert into channels(name,base_url,api_key,models,provider,priority,max_concurrency) values('primary',$1,'primary-key',$2,'openai',200,1) returning id`, upstream.URL, string(models)).Scan(&primaryID); err != nil {
+	if err := db.QueryRow(context.Background(), `insert into channels(name,base_url,api_key,models,provider,priority,max_concurrency,user_id) values('primary',$1,'primary-key',$2,'openai',200,1,$3) returning id`, upstream.URL, string(models), userID).Scan(&primaryID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(context.Background(), `insert into channels(name,base_url,api_key,models,provider,priority,max_concurrency) values('fallback',$1,'fallback-key',$2,'openai',100,1) returning id`, upstream.URL, string(models)).Scan(&fallbackID); err != nil {
+	if err := db.QueryRow(context.Background(), `insert into channels(name,base_url,api_key,models,provider,priority,max_concurrency,user_id) values('fallback',$1,'fallback-key',$2,'openai',100,1,$3) returning id`, upstream.URL, string(models), userID).Scan(&fallbackID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(context.Background(), `insert into pricing_rules(id,model,input_per_million,output_per_million) values(gen_random_uuid(),$1,1,1)`, model); err != nil {
@@ -207,8 +211,8 @@ func TestIntegrationChannelConcurrencyAdmission(t *testing.T) {
 	if err := db.QueryRow(context.Background(), `select reserved from user_wallets where user_id=$1`, userID).Scan(&held); err != nil {
 		t.Fatal(err)
 	}
-	if held != 0 {
-		t.Fatalf("reservation leaked: %v", held)
+	if held != 0.000005 {
+		t.Fatalf("expected only the five-token fallback charge to remain reserved, got %v", held)
 	}
 }
 

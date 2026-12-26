@@ -11,6 +11,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log"
+	"maps"
 	"math/rand"
 	"mime"
 	"net/http"
@@ -19,7 +20,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -102,10 +102,16 @@ func validRequestOverrides(ov *channelRequestOverrides) error {
 		}
 		seen[field] = true
 	}
-	for key := range ov.Set {
+	for key, value := range ov.Set {
 		key = strings.TrimSpace(key)
 		if key == "" || len(key) > maxRequestOverrideKeyLen {
 			return fmt.Errorf("set field names must be non-empty and at most %d characters", maxRequestOverrideKeyLen)
+		}
+		if key == "service_tier" {
+			tier, ok := value.(string)
+			if !ok || !serviceTierNamePattern.MatchString(tier) {
+				return fmt.Errorf("service_tier must match %s", serviceTierNamePattern)
+			}
 		}
 	}
 	return nil
@@ -129,6 +135,14 @@ func normalizedOverrides(ov *channelRequestOverrides) channelRequestOverrides {
 		}
 	}
 	return out
+}
+
+func (ov channelRequestOverrides) withoutServiceTier() channelRequestOverrides {
+	if _, set := ov.Set["service_tier"]; set {
+		ov.Set = maps.Clone(ov.Set)
+		delete(ov.Set, "service_tier")
+	}
+	return ov
 }
 
 // validUAPool checks a channel's User-Agent pool so a misconfigured channel
@@ -216,8 +230,8 @@ func applyRequestOverrides(body []byte, ov channelRequestOverrides) []byte {
 	if len(ov.Delete) == 0 && len(ov.Set) == 0 {
 		return body
 	}
-	var payload map[string]any
-	if json.Unmarshal(body, &payload) != nil {
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
 		return body
 	}
 	changed := false
@@ -236,7 +250,11 @@ func applyRequestOverrides(body []byte, ov channelRequestOverrides) []byte {
 		if key == "" {
 			continue
 		}
-		payload[key] = value
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return body
+		}
+		payload[key] = encoded
 		changed = true
 	}
 	if !changed {
@@ -260,6 +278,36 @@ func validGatewayMaxTokens(maxTokens int) bool {
 // pre-filter so bodies that never carry the field skip the JSON round-trip.
 var gatewayExtensionKeyBytes = []byte("promptCacheKey")
 
+// reasoningEffortKeyBytes pre-filters bodies for the reasoning-effort
+// normalization, which is keyed off the top-level field in Chat Completions
+// bodies and the nested effort in Responses bodies.
+var reasoningEffortKeyBytes = []byte("reasoning_effort")
+
+// reasoningKeyBytes is the quoted JSON key of the Responses API reasoning
+// object, whose nested effort is normalized by the same rule.
+var reasoningKeyBytes = []byte(`"reasoning"`)
+
+// disabledReasoningEffort reports whether a client-supplied reasoning effort
+// asks to turn reasoning off. "none" and "off" are not effort levels that
+// OpenAI-compatible upstreams accept, so forwarding them turns a valid request
+// into an HTTP 400; the gateway drops the field and lets the model use its
+// default instead.
+func disabledReasoningEffort(value any) bool {
+	var effort string
+	switch typed := value.(type) {
+	case string:
+		effort = typed
+	case json.RawMessage:
+		if len(typed) == 0 || json.Unmarshal(typed, &effort) != nil {
+			return false
+		}
+	default:
+		return false
+	}
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	return effort == "none" || effort == "off"
+}
+
 // rewriteJSONModel replaces the top-level model in a JSON request body. Invalid
 // or non-object bodies are left unchanged so callers can preserve their existing
 // fallback behavior.
@@ -280,7 +328,8 @@ func rewriteJSONModel(body []byte, model string) []byte {
 }
 
 func rewriteResponsesBody(body []byte, upstreamModel, requestedModel string) []byte {
-	if upstreamModel == "" && !bytes.Contains(body, gatewayExtensionKeyBytes) && !bytes.Contains(body, []byte(`"function_call_output"`)) {
+	needModel := upstreamModel != "" && upstreamModel != requestedModel
+	if !needModel && !bytes.Contains(body, gatewayExtensionKeyBytes) && !bytes.Contains(body, []byte(`"function_call_output"`)) && !bytes.Contains(body, []byte(`\u`)) && !bytes.Contains(body, reasoningKeyBytes) {
 		return body
 	}
 	var payload map[string]any
@@ -288,13 +337,17 @@ func rewriteResponsesBody(body []byte, upstreamModel, requestedModel string) []b
 		return body
 	}
 	changed := false
-	if bytes.Contains(body, gatewayExtensionKeyBytes) {
-		if _, ok := payload["promptCacheKey"]; ok {
-			delete(payload, "promptCacheKey")
+	if _, ok := payload["promptCacheKey"]; ok {
+		delete(payload, "promptCacheKey")
+		changed = true
+	}
+	if reasoning, ok := payload["reasoning"].(map[string]any); ok {
+		if effort, ok := reasoning["effort"]; ok && disabledReasoningEffort(effort) {
+			delete(reasoning, "effort")
 			changed = true
 		}
 	}
-	if upstreamModel != "" && upstreamModel != requestedModel {
+	if needModel {
 		payload["model"] = upstreamModel
 		changed = true
 	}
@@ -318,37 +371,34 @@ func rewriteResponsesBody(body []byte, upstreamModel, requestedModel string) []b
 // requested model. When no rewrite applies the original slice is returned
 // untouched, so a clean request body is never parsed or re-encoded.
 func rewriteOpenAIBody(body []byte, upstreamModel, requestedModel string, stream bool) []byte {
-	needStream := stream
 	needModel := upstreamModel != "" && upstreamModel != requestedModel
-	if !needStream && !needModel && !bytes.Contains(body, gatewayExtensionKeyBytes) && !bytes.Contains(body, []byte(`"service_tier"`)) {
+	if !stream && !needModel && !bytes.Contains(body, gatewayExtensionKeyBytes) && !bytes.Contains(body, reasoningEffortKeyBytes) && !bytes.Contains(body, []byte(`\u`)) {
 		return body
 	}
-	var payload map[string]any
+	var payload map[string]json.RawMessage
 	if json.Unmarshal(body, &payload) != nil || payload == nil {
 		return body
 	}
-	changed := false
-	if bytes.Contains(body, gatewayExtensionKeyBytes) {
-		if _, ok := payload["promptCacheKey"]; ok {
-			delete(payload, "promptCacheKey")
-			changed = true
-		}
+	effort, hasEffort := payload["reasoning_effort"]
+	dropEffort := hasEffort && disabledReasoningEffort(effort)
+	if _, extension := payload["promptCacheKey"]; !stream && !needModel && !extension && !dropEffort {
+		return body
 	}
-	if needStream {
-		so, _ := payload["stream_options"].(map[string]any)
-		if so == nil {
-			so = map[string]any{}
+	delete(payload, "promptCacheKey")
+	if dropEffort {
+		delete(payload, "reasoning_effort")
+	}
+	if stream {
+		var options map[string]json.RawMessage
+		if raw := payload["stream_options"]; len(raw) > 0 && json.Unmarshal(raw, &options) == nil && options != nil {
+			options["include_usage"] = json.RawMessage(`true`)
+			payload["stream_options"], _ = json.Marshal(options)
+		} else {
+			payload["stream_options"] = json.RawMessage(`{"include_usage":true}`)
 		}
-		so["include_usage"] = true
-		payload["stream_options"] = so
-		changed = true
 	}
 	if needModel {
-		payload["model"] = upstreamModel
-		changed = true
-	}
-	if !changed {
-		return body
+		payload["model"], _ = json.Marshal(upstreamModel)
 	}
 	out, err := json.Marshal(payload)
 	if err != nil {
@@ -528,6 +578,14 @@ func (scan gatewayRequestScan) serviceTier() string {
 	return tier
 }
 
+func (scan gatewayRequestScan) resolveServiceTier(prices map[string]ServiceTierPrice) (tier string, strip bool) {
+	tier = scan.serviceTier()
+	if _, priced := prices[tier]; tier != "" && !priced {
+		return "", true
+	}
+	return tier, false
+}
+
 func requestServiceTier(body []byte) string {
 	return scanGatewayRequest(body).serviceTier()
 }
@@ -691,30 +749,13 @@ func (s *Service) proxyScannedChat(w http.ResponseWriter, r *http.Request, body 
 		writeError(w, 400, "invalid_request", "max_tokens must be at most 200000")
 		return
 	}
-	var needsConsent bool
-	var consentErr, quotaErr, subscriptionErr error
-	var subscriptionAccess subscriptionAccess
-	var preflight sync.WaitGroup
-	preflight.Add(3)
-	go func() {
-		defer preflight.Done()
-		needsConsent, consentErr = s.requiresDataTransferConsent(ctx, key.userID, model)
-	}()
-	go func() {
-		defer preflight.Done()
-		quotaErr = s.checkQuota(ctx, key, model)
-	}()
-	go func() {
-		defer preflight.Done()
-		subscriptionAccess, subscriptionErr = s.subscriptionCoversModel(ctx, key, model)
-	}()
-	preflight.Wait()
-	if consentErr != nil {
+	preflight := s.gatewayPreflight(ctx, key, model)
+	if preflight.consentErr != nil {
 		s.logReject(ctx, model, http.StatusInternalServerError, "internal_error", started)
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not verify data transfer consent")
 		return
 	}
-	if needsConsent {
+	if preflight.needsConsent {
 		s.logReject(ctx, model, http.StatusForbidden, "data_transfer_consent_required", started)
 		writeError(w, http.StatusForbidden, "data_transfer_consent_required", "please accept the data transfer terms before using this model")
 		return
@@ -724,21 +765,23 @@ func (s *Service) proxyScannedChat(w http.ResponseWriter, r *http.Request, body 
 	if mediaOptions.kind != "" {
 		imageOptions.path, imageOptions.contentType = mediaOptions.path, mediaOptions.contentType
 	}
-	if quotaErr != nil {
+	if preflight.quotaErr != nil {
 		s.logReject(ctx, model, 429, "quota_exceeded", started)
 		writeError(w, 429, "quota_exceeded", "request quota exceeded")
 		return
 	}
-	if subscriptionErr != nil {
+	if preflight.subscriptionErr != nil {
 		s.logReject(ctx, model, http.StatusServiceUnavailable, "subscription_unavailable", started)
 		writeError(w, http.StatusServiceUnavailable, "subscription_unavailable", "could not verify subscription coverage")
 		return
 	}
+	subscriptionAccess := preflight.subscription
 	// Pricing and the group multiplier are read once and reused by reservation and
 	// settlement, which previously repeated the same two lookups.
 	pricing := freezePricing(s.pricingFor(ctx, model), started)
 	pricing.thinkingLevel = requestScan.thinkingLevel()
-	pricing.serviceTier = requestScan.serviceTier()
+	var stripServiceTier bool
+	pricing.serviceTier, stripServiceTier = requestScan.resolveServiceTier(pricing.serviceTiers)
 	if _, err := calculateBill(UsageFacts{}, pricing, 1); err != nil {
 		s.logReject(ctx, model, 402, "pricing_unavailable", started)
 		writeError(w, 402, "pricing_unavailable", "no enabled pricing rule for this model")
@@ -766,14 +809,27 @@ func (s *Service) proxyScannedChat(w http.ResponseWriter, r *http.Request, body 
 		}
 	}
 	ctx = context.WithValue(ctx, subscriptionCoveredKey{}, subscriptionAccess)
-	var reserved reservation
-	if subscriptionAccess.Covered {
-		// Subscription-covered requests are never billed.
-	} else if subscriptionAccess.OveragePolicy != "allow_wallet" {
+	if !subscriptionAccess.Covered && subscriptionAccess.OveragePolicy != "allow_wallet" {
 		s.logReject(ctx, model, 402, "subscription_quota_exceeded", started)
 		writeError(w, 402, "subscription_quota_exceeded", "subscription period quota exhausted")
 		return
-	} else {
+	}
+	leaseCtx, releaseConcurrency, blockedScope, concurrencyErr := s.acquireRequestConcurrency(ctx, key)
+	if concurrencyErr != nil {
+		s.logReject(ctx, model, 503, "concurrency_unavailable", started)
+		writeError(w, 503, "concurrency_unavailable", "could not enforce concurrency limits")
+		return
+	}
+	if blockedScope != "" {
+		code := blockedScope + "_concurrency_exceeded"
+		s.logReject(ctx, model, 429, code, started)
+		writeError(w, 429, code, blockedScope+" concurrency limit exceeded")
+		return
+	}
+	defer releaseConcurrency()
+	ctx = leaseCtx
+	var reserved reservation
+	if !subscriptionAccess.Covered {
 		var err error
 		if mediaOptions.kind != "" {
 			reserved, err = s.reserveAmount(ctx, key, model, mediaQuote.Cost)
@@ -803,20 +859,6 @@ func (s *Service) proxyScannedChat(w http.ResponseWriter, r *http.Request, body 
 		}
 	}
 	defer func() { s.releaseReservation(ctx, key, reserved) }()
-	leaseCtx, releaseConcurrency, blockedScope, concurrencyErr := s.acquireRequestConcurrency(ctx, key)
-	if concurrencyErr != nil {
-		s.logReject(ctx, model, 503, "concurrency_unavailable", started)
-		writeError(w, 503, "concurrency_unavailable", "could not enforce concurrency limits")
-		return
-	}
-	if blockedScope != "" {
-		code := blockedScope + "_concurrency_exceeded"
-		s.logReject(ctx, model, 429, code, started)
-		writeError(w, 429, code, blockedScope+" concurrency limit exceeded")
-		return
-	}
-	defer releaseConcurrency()
-	ctx = leaseCtx
 	stopTracking := s.trackActiveUsage(requestID(ctx), key.workspaceID, key.userID, key.keyName, model)
 	defer stopTracking()
 	channels, err := s.channelsForModel(ctx, key, model)
@@ -888,7 +930,8 @@ func (s *Service) proxyScannedChat(w http.ResponseWriter, r *http.Request, body 
 	var affinityChannelID int64
 	if identity.stable {
 		affinity.session = identity.session
-		if pinned, ok := s.sessionAffinity.get(affinity); ok {
+		if len(retryChannels) > 1 {
+			pinned, _ := s.sessionAffinity.get(affinity)
 			affinityChannelID = pinned.channelID
 		}
 		retryChannels = s.applySessionAffinity(affinity, retryChannels)
@@ -926,14 +969,18 @@ tryChannels:
 				releaseChannelLease = nil
 			}
 			forceChatFallback := responseChatFallback[ch.id]
-			if imageOptions.image && (ch.provider == "anthropic" || ch.provider == "commandcode" || ch.upstreamFormat == "anthropic" || ch.upstreamFormat == "commandcode" || imageBillingOverrides(ch.overrides)) {
+			overrides := ch.overrides
+			if imageOptions.path != "" {
+				overrides = overrides.withoutServiceTier()
+			}
+			if imageOptions.image && (ch.provider == "anthropic" || ch.provider == "commandcode" || ch.upstreamFormat == "anthropic" || ch.upstreamFormat == "commandcode" || imageBillingOverrides(overrides)) {
 				continue
 			}
 			if mediaOptions.minimaxNative && ch.provider != "minimax" {
 				continue
 			}
 			upstreamFormat := resolveUpstreamFormat(ch.provider, ch.upstreamFormat)
-			if mediaOptions.kind != "" && (upstreamFormat == "anthropic" || upstreamFormat == "commandcode" || upstreamFormat == "jev" || len(ch.overrides.Set) != 0 || len(ch.overrides.Delete) != 0) {
+			if mediaOptions.kind != "" && (upstreamFormat == "anthropic" || upstreamFormat == "commandcode" || upstreamFormat == "jev" || len(overrides.Set) != 0 || len(overrides.Delete) != 0) {
 				continue
 			}
 			if !channelMatchesUpstreamFormat(requiredUpstreamFormat, upstreamFormat) {
@@ -954,6 +1001,18 @@ tryChannels:
 			if nativeOnly && !directResponses {
 				continue
 			}
+			attemptCtx, releaseAttempt, channelBusy, channelErr := s.acquireChannelConcurrency(ctx, ch)
+			if channelErr != nil {
+				s.logReject(ctx, model, 503, "concurrency_unavailable", started)
+				writeError(w, 503, "concurrency_unavailable", "could not enforce concurrency limits")
+				return
+			}
+			if channelBusy {
+				nativeAttempted = nativeAttempted || directResponses
+				channelBusySeen = true
+				continue
+			}
+			releaseChannelLease = releaseAttempt
 			selectedDirectResponses = directResponses
 			selectedPassthrough = passthrough
 			upstreamPath := channelUpstreamPath(ch.provider, ch.upstreamPath)
@@ -977,7 +1036,6 @@ tryChannels:
 			var upstreamBody []byte
 			if directResponses {
 				upstreamBody = rewriteResponsesBody(responsesBody, ch.upstreamModel, model)
-				upstreamBody = applyRequestOverrides(upstreamBody, ch.overrides)
 			} else {
 				upstreamBody = body
 				if imageOptions.path != "" {
@@ -1016,13 +1074,14 @@ tryChannels:
 				if requestFn != nil {
 					upstreamBody = requestFn(upstreamBody, ch.provider)
 				}
-				// Channel-configured deletes/overrides apply last, after every built-in
-				// rewrite, so the admin's configuration is authoritative.
-				if passthrough {
-					upstreamBody = applyJEVRequestOverrides(upstreamBody, ch.overrides)
-				} else {
-					upstreamBody = applyRequestOverrides(upstreamBody, ch.overrides)
-				}
+			}
+			if stripServiceTier {
+				overrides.Delete = append([]string{"service_tier"}, overrides.Delete...)
+			}
+			if passthrough {
+				upstreamBody = applyJEVRequestOverrides(upstreamBody, overrides)
+			} else {
+				upstreamBody = applyRequestOverrides(upstreamBody, overrides)
 			}
 			if mediaOptions.kind == "video" && ch.provider == "minimax" {
 				upstreamModel := ch.upstreamModel
@@ -1038,7 +1097,7 @@ tryChannels:
 				upstreamContentType = "application/json"
 				upstreamURL = strings.TrimRight(ch.baseURL, "/") + minimaxVideoPath
 			}
-			upstreamReq, requestErr := http.NewRequestWithContext(requestContext, http.MethodPost, upstreamURL, bytes.NewReader(upstreamBody))
+			upstreamReq, requestErr := http.NewRequestWithContext(attemptCtx, http.MethodPost, upstreamURL, bytes.NewReader(upstreamBody))
 			if requestErr != nil {
 				continue
 			}
@@ -1060,28 +1119,17 @@ tryChannels:
 			}
 			upstreamReq.Header.Set("Content-Type", upstreamContentType)
 			upstreamReq.Header.Set("Accept", accept)
-			if ua := ch.pickUA(uaSeed(requestContext, ch.id)); ua != "" {
-				upstreamReq.Header.Set("User-Agent", ua)
+			if len(ch.uaPool) > 0 {
+				if ua := ch.pickUA(uaSeed(requestContext, ch.id)); ua != "" {
+					upstreamReq.Header.Set("User-Agent", ua)
+				}
 			}
 			if directResponses {
 				nativeAttempted = true
 			}
-			attemptCtx, releaseAttempt, channelBusy, channelErr := s.acquireChannelConcurrency(ctx, ch)
-			if channelErr != nil {
-				s.logReject(ctx, model, 503, "concurrency_unavailable", started)
-				writeError(w, 503, "concurrency_unavailable", "could not enforce concurrency limits")
-				return
-			}
-			if channelBusy {
-				// A full channel only disqualifies that candidate; other channels
-				// may still serve the request.
-				channelBusySeen = true
-				continue
-			}
-			releaseChannelLease = releaseAttempt
 			ctx = context.WithValue(ctx, upstreamPathKey{}, upstreamRequestPath(upstreamURL, upstreamPath))
 			client := channelProxyClient(baseClient, ch.proxy)
-			resp, err = client.Do(upstreamReq.WithContext(attemptCtx))
+			resp, err = client.Do(upstreamReq)
 			if err != nil {
 				if code, detail, ok := classifyContextError(err); ok {
 					// The client hung up or the request timeout elapsed: retrying
@@ -1252,6 +1300,7 @@ tryChannels:
 
 		st.prompt, st.cached, st.completion = st.facts.LegacyTokens()
 		total := st.prompt + st.completion
+		var walletLog requestLogWrite
 		code, detail := "", ""
 		contextError := false
 		if code, detail, contextError = classifyContextError(streamErr); !contextError {
@@ -1285,7 +1334,12 @@ tryChannels:
 				s.channelFailed(ctx, ch.id, ch.keyID, code)
 			}
 		} else {
-			s.logRequest(ctx, key, ch.id, ch.keyID, model, status, st.prompt, st.completion, total, time.Since(started), "", "", firstToken.milliseconds())
+			entry := newRequestLogWrite(ctx, key, ch.id, ch.keyID, model, status, st.prompt, st.completion, total, time.Since(started), "", "", firstToken.milliseconds())
+			if st.usageComplete && !subscriptionAccess.Covered {
+				walletLog = entry
+			} else {
+				s.writeRequestLog(ctx, entry)
+			}
 			if streamErr == nil {
 				storePrompt(st.prompt)
 			}
@@ -1304,7 +1358,7 @@ tryChannels:
 		} else if subscriptionAccess.Covered {
 			s.settleSubscriptionFacts(ctx, key, model, st.facts, pricing, groupMultiplier)
 		} else {
-			reserved = s.settleUsageFacts(ctx, key, reserved, model, st.facts, pricing, groupMultiplier)
+			reserved = s.settleWalletUsage(ctx, key, reserved, model, st.facts, pricing, groupMultiplier, walletLog)
 		}
 		// Only cache a stream that ran to completion. A stream interrupted by a
 		// client disconnect or an upstream error is partial output and useless for
@@ -1413,14 +1467,18 @@ tryChannels:
 			total = prompt
 		}
 	}
-	s.logRequest(ctx, key, ch.id, ch.keyID, model, resp.StatusCode, prompt, completion, total, time.Since(started), errorCode(resp.StatusCode), detail)
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		storePrompt(prompt)
+	entry := newRequestLogWrite(ctx, key, ch.id, ch.keyID, model, resp.StatusCode, prompt, completion, total, time.Since(started), errorCode(resp.StatusCode), detail, nil)
+	success := resp.StatusCode >= 200 && resp.StatusCode < 300
+	if !success || subscriptionAccess.Covered {
+		s.writeRequestLog(ctx, entry)
+	}
+	if success {
 		if subscriptionAccess.Covered {
 			s.settleSubscriptionFacts(ctx, key, model, facts, pricing, groupMultiplier)
 		} else {
-			reserved = s.settleUsageFacts(ctx, key, reserved, model, facts, pricing, groupMultiplier)
+			reserved = s.settleWalletUsage(ctx, key, reserved, model, facts, pricing, groupMultiplier, entry)
 		}
+		storePrompt(prompt)
 		s.channelSucceeded(ctx, ch.id, ch.keyID)
 		if identity.stable {
 			s.bindSessionChannel(affinity, ch)
@@ -1495,6 +1553,11 @@ func (s *Service) reserveAmount(ctx context.Context, key keyContext, model strin
 		// Zero list prices are allowed only when an explicit enabled rule exists.
 		return reservation{}, nil
 	}
+	if acquired, err := s.reservationWrites.acquire(ctx, key.userID); err != nil {
+		return reservation{}, err
+	} else if acquired {
+		defer s.reservationWrites.release(key.userID)
+	}
 	id, _ := randomID()
 	tag, err := s.db.Exec(ctx, `with held as (
 		update user_wallets set reserved=reserved+$1,updated_at=now()
@@ -1566,19 +1629,24 @@ func (s *Service) settleUsage(ctx context.Context, key keyContext, held reservat
 }
 
 func (s *Service) settleUsageFacts(ctx context.Context, key keyContext, held reservation, model string, facts UsageFacts, pricing pricingRule, groupMultiplier float64) reservation {
+	return s.settleWalletUsage(ctx, key, held, model, facts, pricing, groupMultiplier, nil)
+}
+
+func (s *Service) settleWalletUsage(ctx context.Context, key keyContext, held reservation, model string, facts UsageFacts, pricing pricingRule, groupMultiplier float64, entry requestLogWrite) reservation {
 	bill, err := calculateBill(facts, pricing, groupMultiplier)
 	if err != nil {
+		s.writeRequestLog(ctx, entry)
 		bill.Status, bill.Error = "unpriced", err.Error()
 		s.recordUnsettledUsage(ctx, key, model, bill)
 		return held
 	}
 	if !facts.HasUsage() || bill.Status == "missing_usage" {
+		s.writeRequestLog(ctx, entry)
 		bill.Status = "missing_usage"
 		s.recordUnsettledUsage(ctx, key, model, bill)
 		return held
 	}
 	bill.Status = "settled"
-	factsJSON, _ := json.Marshal(bill.Usage)
 	prompt, cached, completion := bill.Usage.LegacyTokens()
 	ledgerID, _ := randomID()
 	settlementID, _ := randomID()
@@ -1589,7 +1657,7 @@ func (s *Service) settleUsageFacts(ctx context.Context, key keyContext, held res
 	businessDate := walletBusinessDate(createdAt)
 	for attempt := 0; attempt < 2; attempt++ {
 		billJSON, _ := json.Marshal(bill)
-		tag, err := s.db.Exec(settleCtx, `with existing as (
+		tag, err := s.writeWalletSettlement(settleCtx, key.userID, entry, `with existing as (
 		select 1 from wallet_settlements where request_id=$5::text
 	), settled as (
 		update user_wallets set reserved=greatest(0,reserved-$2)+$1,updated_at=now()
@@ -1606,13 +1674,14 @@ func (s *Service) settleUsageFacts(ctx context.Context, key keyContext, held res
 		where exists (select 1 from settlement)
 	)
 	insert into usage_records(id,request_id,user_id,api_key_id,model,prompt_tokens,cached_prompt_tokens,completion_tokens,cost,usage_facts,billing_snapshot,status)
-	select $9::uuid,$5::text,$3,$10::uuid,$6::text,$11::int,$12::int,$13::int,$1,$14::jsonb,$15::jsonb,$16::text from settled
+	select $9::uuid,$5::text,$3,$10::uuid,$6::text,$11::int,$12::int,$13::int,$1,$14::jsonb->'usage',$14::jsonb,$15::text from settled
 	where exists (select 1 from settlement)
 	on conflict(request_id) do update set prompt_tokens=excluded.prompt_tokens,cached_prompt_tokens=excluded.cached_prompt_tokens,
 		completion_tokens=excluded.completion_tokens,cost=excluded.cost,usage_facts=excluded.usage_facts,
 		billing_snapshot=excluded.billing_snapshot,status=excluded.status
 		where usage_records.status not in ('settled','subscription') and excluded.status in ('settled','subscription')`,
-			bill.Amount, held.amount, key.userID, ledgerID, requestID(ctx), model, businessDate, settlementID, usageID, key.keyID, prompt, cached, completion, factsJSON, billJSON, bill.Status)
+			bill.Amount, held.amount, key.userID, ledgerID, requestID(ctx), model, businessDate, settlementID, usageID, key.keyID, prompt, cached, completion, billJSON, bill.Status)
+		entry = nil
 		if err == nil && tag.RowsAffected() > 0 {
 			return reservation{}
 		}
@@ -1676,7 +1745,6 @@ func (s *Service) settleSubscriptionFacts(ctx context.Context, key keyContext, m
 
 func (s *Service) settleSubscriptionBill(ctx context.Context, key keyContext, model string, bill BillingSnapshot) {
 	cost := bill.Amount
-	factsJSON, _ := json.Marshal(bill.Usage)
 	billJSON, _ := json.Marshal(bill)
 	prompt, cached, completion := bill.Usage.LegacyTokens()
 	// The covering subscription is resolved during the coverage check; its
@@ -1690,7 +1758,7 @@ func (s *Service) settleSubscriptionBill(ctx context.Context, key keyContext, mo
 	// request, even when the first settle wrote a provisional unpriced status.
 	_, err := s.db.Exec(settleCtx, `with inserted as (
 		insert into usage_records(id,request_id,user_id,api_key_id,model,prompt_tokens,cached_prompt_tokens,completion_tokens,cost,usage_facts,billing_snapshot,status)
-		values($1::uuid,$2::text,$3,$4::uuid,$5::text,$6::int,$7::int,$8::int,$9,$11::jsonb,$12::jsonb,$13)
+		values($1::uuid,$2::text,$3,$4::uuid,$5::text,$6::int,$7::int,$8::int,$9,$11::jsonb->'usage',$11::jsonb,$12)
 		on conflict(request_id) do update set prompt_tokens=excluded.prompt_tokens,cached_prompt_tokens=excluded.cached_prompt_tokens,
 			completion_tokens=excluded.completion_tokens,cost=excluded.cost,status=excluded.status,
 			usage_facts=excluded.usage_facts,billing_snapshot=excluded.billing_snapshot
@@ -1707,7 +1775,7 @@ func (s *Service) settleSubscriptionBill(ctx context.Context, key keyContext, mo
 			remaining_credit = case when us.remaining_credit is null then null
 				when exists (select 1 from subscription_tier_model_quotas q where q.tier_id=us.tier_id and q.model=$5 and q.max_credit_per_period is not null)
 					then us.remaining_credit
-				else greatest(0, us.remaining_credit-case when $13 in ('unpriced','missing_usage') then 0 else $9 end) end,
+				else greatest(0, us.remaining_credit-case when $12 in ('unpriced','missing_usage') then 0 else $9 end) end,
 			updated_at=now()
 		where us.id=$10 and exists (select 1 from fresh)
 		returning 1
@@ -1716,7 +1784,7 @@ func (s *Service) settleSubscriptionBill(ctx context.Context, key keyContext, mo
 		remaining_requests = case when remaining_requests is null then null else greatest(0, remaining_requests-1) end,
 		remaining_credit = case when remaining_credit is null then null else greatest(0, remaining_credit-$9) end
 	where subscription_id=$10 and model=$5 and exists (select 1 from fresh)`,
-		usageID, requestID(ctx), key.userID, key.keyID, model, prompt, cached, completion, cost, access.SubscriptionID, factsJSON, billJSON, subscriptionUsageStatus(bill))
+		usageID, requestID(ctx), key.userID, key.keyID, model, prompt, cached, completion, cost, access.SubscriptionID, billJSON, subscriptionUsageStatus(bill))
 	if err != nil {
 		log.Printf("settleSubscriptionUsage failed: %v", err)
 		return
@@ -1738,6 +1806,12 @@ func (s *Service) releaseReservation(ctx context.Context, key keyContext, held r
 	// The client may already have hung up; the hold must be released regardless.
 	releaseCtx, cancel := detach(ctx, settlementTimeout)
 	defer cancel()
+	if acquired, err := s.settlementWrites.acquire(releaseCtx, key.userID); err != nil {
+		log.Printf("releaseReservation wait failed request=%s user=%s: %v", requestID(ctx), key.userID, err)
+		return
+	} else if acquired {
+		defer s.settlementWrites.release(key.userID)
+	}
 	ledgerID, err := randomID()
 	if err != nil {
 		log.Printf("releaseReservation id failed request=%s user=%s: %v", requestID(ctx), key.userID, err)
@@ -2063,22 +2137,17 @@ func (s *Service) selectChannelKey(ctx context.Context, channelID int64, fallbac
 // the common case (an already-healthy channel checked recently) touch no rows, which
 // keeps a shared channel row from becoming a write hotspot under concurrent traffic.
 func (s *Service) channelSucceeded(ctx context.Context, id int64, keyID string) {
-	s.background.submit(func(ctx context.Context) {
-		changed := false
-		if keyID != "" {
-			tag, err := s.db.Exec(ctx, `update channel_api_keys set failure_count=0,last_error=null,last_checked_at=now() where id=$1 and channel_id=$2 and (failure_count<>0 or last_error is not null or last_checked_at is null or last_checked_at < now()-interval '30 seconds')`, keyID, id)
-			if err == nil && tag.RowsAffected() > 0 {
-				changed = true
-			}
+	touch := channelTouch{id, keyID}
+	if s.channelTouchCache != nil && !s.channelTouchCache.storeOnce(touch, struct{}{}) {
+		return
+	}
+	if !s.background.submit(func(ctx context.Context) {
+		if err := s.refreshChannelHealth(ctx, touch); err != nil {
+			s.channelTouchCache.invalidate(touch)
 		}
-		tag, err := s.db.Exec(ctx, `update channels set failure_count=0,cooldown_until=null,last_error=null,last_checked_at=now(),updated_at=now(),enabled=case when auto_disabled then true else enabled end,auto_disabled=case when auto_disabled then false else auto_disabled end,disabled_reason=case when auto_disabled then '' else disabled_reason end where id=$1 and (failure_count<>0 or cooldown_until is not null or last_error is not null or last_checked_at is null or last_checked_at < now()-interval '30 seconds')`, id)
-		if err == nil && tag.RowsAffected() > 0 {
-			changed = true
-		}
-		if changed {
-			s.invalidateChannels()
-		}
-	})
+	}) {
+		s.channelTouchCache.invalidate(touch)
+	}
 }
 
 // channelFailed counts a failure against the channel or, when the failing key is
@@ -2090,7 +2159,10 @@ func (s *Service) channelSucceeded(ctx context.Context, id int64, keyID string) 
 // when the queue is saturated only under-counts failures that the next request
 // re-counts; the failure_count==3 probe trigger is checked inside the task.
 func (s *Service) channelFailed(ctx context.Context, channelID int64, keyID, reason string) {
+	touch := channelTouch{channelID, keyID}
+	s.channelTouchCache.invalidate(touch)
 	s.background.submit(func(taskCtx context.Context) {
+		defer s.channelTouchCache.invalidate(touch)
 		if keyID != "" {
 			var failureCount int
 			err := s.db.QueryRow(taskCtx, `update channel_api_keys set failure_count=failure_count+1,last_error=$2,last_checked_at=now() where id=$1 and channel_id=$3 returning failure_count`, keyID, reason, channelID).Scan(&failureCount)
@@ -2297,6 +2369,10 @@ func parseSSEUsage(data []byte, st *streamStats) {
 	if st == nil || !mayHaveSSEUsage(data) {
 		return
 	}
+	mergeSSEUsage(data, st)
+}
+
+func mergeSSEUsage(data []byte, st *streamStats) {
 	var chunk usageObject
 	if json.Unmarshal(data, &chunk) != nil {
 		return
@@ -2317,6 +2393,13 @@ func parseSSEUsage(data []byte, st *streamStats) {
 
 func relaySSELines(body io.Reader, flusher http.Flusher, writeLine func([]byte) error) error {
 	reader := bufio.NewReader(body)
+	var tracker *firstTokenTracker
+	if capture, ok := flusher.(*streamCaptureWriter); ok {
+		if timed, ok := capture.ResponseWriter.(*firstTokenWriter); ok {
+			tracker = timed.tracker
+		}
+	}
+	flushedOutput := false
 	var fragments []byte
 	for {
 		line, err := reader.ReadSlice('\n')
@@ -2337,8 +2420,11 @@ func relaySSELines(body io.Reader, flusher http.Flusher, writeLine func([]byte) 
 				return writeErr
 			}
 			next, _ := reader.Peek(reader.Buffered())
-			if blank || bytes.IndexByte(next, '\n') < 0 {
+			if (blank && !flushedOutput) || bytes.IndexByte(next, '\n') < 0 {
 				flusher.Flush()
+				if blank && (tracker == nil || !tracker.at.IsZero()) {
+					flushedOutput = true
+				}
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -2387,17 +2473,16 @@ func (s *Service) streamResponse(w http.ResponseWriter, resp *http.Response) (st
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	var st streamStats
-	var id, model string
-	validChunk, finished := false, false
+	var state chatStreamState
 	writeFinish := func() error {
-		if !validChunk || finished {
+		if !state.validChunk || state.finished {
 			return nil
 		}
-		if _, err := w.Write(openAIStreamFinishChunk(id, model)); err != nil {
+		if _, err := w.Write(openAIStreamFinishChunk(state.id, state.model)); err != nil {
 			return err
 		}
 		flusher.Flush()
-		finished = true
+		state.finished = true
 		return nil
 	}
 	err := relaySSELines(resp.Body, flusher, func(line []byte) error {
@@ -2408,26 +2493,10 @@ func (s *Service) streamResponse(w http.ResponseWriter, resp *http.Response) (st
 					return err
 				}
 			} else if len(data) != 0 {
-				var chunk struct {
-					ID      string `json:"id"`
-					Model   string `json:"model"`
-					Choices []struct {
-						FinishReason *string `json:"finish_reason"`
-					} `json:"choices"`
+				state.observe(data)
+				if state.mayHaveUsage {
+					mergeSSEUsage(data, &st)
 				}
-				if json.Unmarshal(data, &chunk) == nil {
-					validChunk = true
-					if chunk.ID != "" {
-						id = chunk.ID
-					}
-					if chunk.Model != "" {
-						model = chunk.Model
-					}
-					if len(chunk.Choices) > 0 && chunk.Choices[0].FinishReason != nil {
-						finished = true
-					}
-				}
-				parseSSEUsage(data, &st)
 			}
 		}
 		if bytes.HasSuffix(line, []byte("\r\n")) {
@@ -2459,22 +2528,11 @@ func (s *Service) logRequest(ctx context.Context, key keyContext, channelID int6
 	if s.db == nil {
 		return
 	}
-	id, _ := randomID()
-	info := clientInfoFromContext(ctx)
-	requestPath := truncateRunes(info.path, 2048)
-	upstreamPath := truncateRunes(upstreamPathFromContext(ctx), 2048)
-	detail = adminErrorDetail(detail)
-	subscriptionAccess, _ := ctx.Value(subscriptionCoveredKey{}).(subscriptionAccess)
 	var firstToken *int
 	if len(firstTokenMs) > 0 {
 		firstToken = firstTokenMs[0]
 	}
-	logCtx, cancel := detach(ctx, settlementTimeout)
-	defer cancel()
-	_, err := s.db.Exec(logCtx, `insert into request_logs(id,request_id,user_id,api_key_id,channel_id,channel_key_id,group_id,model,status_code,prompt_tokens,completion_tokens,total_tokens,duration_ms,first_token_ms,error_code,client_ip,user_agent,error_detail,subscription_covered,request_path,upstream_path) values($1::uuid,$2::text,$3::bigint,$4::uuid,nullif($5,0),nullif($6,'')::uuid,nullif($7,'')::uuid,$8,$9::int,$10::int,$11::int,$12::int,$13::int,$14::int,nullif($15,''),$16,$17,$18,$19,$20,$21)`, id, requestID(ctx), key.userID, key.keyID, channelID, channelKeyID, key.groupID, model, status, prompt, completion, total, d.Milliseconds(), firstToken, errorCode, info.ip, info.userAgent, detail, subscriptionAccess.Covered, requestPath, upstreamPath)
-	if err != nil {
-		log.Printf("logRequest failed: %v", err)
-	}
+	s.writeRequestLog(ctx, newRequestLogWrite(ctx, key, channelID, channelKeyID, model, status, prompt, completion, total, d, errorCode, detail, firstToken))
 }
 
 var upstreamURLPattern = regexp.MustCompile(`https?://[^\s"'\])\}]+`)

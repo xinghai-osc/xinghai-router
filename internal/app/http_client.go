@@ -36,8 +36,8 @@ var upstreamTransport = sync.OnceValue(func() *http.Transport {
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
-		ReadBufferSize:        64 << 10,
-		WriteBufferSize:       64 << 10,
+		ReadBufferSize:        16 << 10,
+		WriteBufferSize:       16 << 10,
 	}
 })
 

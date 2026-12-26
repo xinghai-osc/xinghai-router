@@ -30,6 +30,15 @@ func isCommandCodeStreamType(t string) bool {
 
 type responsesNativeOnlyKey struct{}
 
+func prepareResponsesPayload(body []byte, lite bool) ([]byte, map[string]any, error) {
+	payload := decodeResponsesPayload(body)
+	if !lite && !isResponsesLitePayload(payload) {
+		return body, payload, nil
+	}
+	normalized, _, err := normalizeResponsesLitePayload(body, payload)
+	return normalized, payload, err
+}
+
 // responsesCompletions accepts OpenAI Responses API requests (POST /v1/responses).
 // OpenAI-format channels receive the normalized request body and their response
 // is relayed unchanged. Other channel formats keep using the compatibility
@@ -52,15 +61,11 @@ func (s *Service) responsesCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request.Model = strings.TrimSpace(request.Model)
-	lite := isResponsesLiteHeader(r.Header.Get(responsesLiteHeader)) || isResponsesLiteBody(body)
-	if lite {
-		normalized, _, normalizeErr := normalizeResponsesLite(body)
-		if normalizeErr != nil {
-			s.logReject(r.Context(), request.Model, 400, "invalid_request", started)
-			writeError(w, 400, "invalid_request", normalizeErr.Error())
-			return
-		}
-		body = normalized
+	body, payload, err := prepareResponsesPayload(body, isResponsesLiteHeader(r.Header.Get(responsesLiteHeader)))
+	if err != nil {
+		s.logReject(r.Context(), request.Model, 400, "invalid_request", started)
+		writeError(w, 400, "invalid_request", err.Error())
+		return
 	}
 	responsesBody := body
 	if !validModelName(request.Model) {
@@ -92,7 +97,7 @@ func (s *Service) responsesCompletions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid_request", "API key required")
 		return
 	}
-	converted, echo, err := responsesRequestToChatCompletions(body)
+	converted, echo, err := responsesPayloadToChatCompletions(payload)
 	if err != nil {
 		converted = body
 		echo = responsesEcho{model: request.Model}
@@ -146,6 +151,10 @@ func responsesRequestToChatCompletions(body []byte) ([]byte, responsesEcho, erro
 	if json.Unmarshal(body, &in) != nil {
 		return nil, responsesEcho{}, fmt.Errorf("invalid OpenAI Responses request")
 	}
+	return responsesPayloadToChatCompletions(in)
+}
+
+func responsesPayloadToChatCompletions(in map[string]any) ([]byte, responsesEcho, error) {
 	model, _ := in["model"].(string)
 	echo := responsesEcho{model: model, store: true, parallelToolCalls: true, truncation: "disabled"}
 	out := map[string]any{"model": model}
@@ -177,7 +186,7 @@ func responsesRequestToChatCompletions(body []byte) ([]byte, responsesEcho, erro
 	if reasoning, ok := in["reasoning"].(map[string]any); ok {
 		effort, _ := reasoning["effort"].(string)
 		summary, _ := reasoning["summary"].(string)
-		if effort != "" {
+		if effort != "" && !disabledReasoningEffort(effort) {
 			out["reasoning_effort"] = effort
 		}
 		echo.reasoning = map[string]any{"effort": nil, "summary": nil}
@@ -382,7 +391,7 @@ func chatMessageFromResponses(role string, value map[string]any) map[string]any 
 // routes the DeepSeek provider, whose thinking mode rejects a conversation whose
 // prior assistant turns lost their reasoning text.
 func responsesRequestForProvider(body []byte, provider string) []byte {
-	if reasoningProvider(provider) {
+	if reasoningProvider(provider) || (!bytes.Contains(body, []byte(`"reasoning_content"`)) && !bytes.Contains(body, []byte(`\u`))) {
 		return body
 	}
 	var payload map[string]any
@@ -752,6 +761,7 @@ type responsesStream struct {
 	textBlock     int
 	textOpen      bool
 	textDelta     responsesTextDelta
+	toolDelta     responsesToolDelta
 	msgText       strings.Builder
 	reasoning     strings.Builder
 	keepReasoning bool
@@ -797,13 +807,18 @@ func (s *responsesStream) object(status string, includeUsage bool) *responsesSna
 	return responseObject(s.responseID, s.model, status, s.output, usage, s.echo)
 }
 
+type responsesStatusEvent struct {
+	Response *responsesSnapshot `json:"response"`
+	Type     string             `json:"type"`
+}
+
 func (s *responsesStream) start(st *streamStats, emit func(string, any)) {
 	s.inputTokens = st.prompt
 	s.cached = st.cached
 	s.started = true
 	object := s.object("in_progress", false)
-	emit("response.created", map[string]any{"type": "response.created", "response": object})
-	emit("response.in_progress", map[string]any{"type": "response.in_progress", "response": object})
+	emit("response.created", responsesStatusEvent{Response: object, Type: "response.created"})
+	emit("response.in_progress", responsesStatusEvent{Response: object, Type: "response.in_progress"})
 }
 
 func (s *responsesStream) finish(st *streamStats, emit func(string, any)) {
@@ -820,7 +835,7 @@ func (s *responsesStream) finish(st *streamStats, emit func(string, any)) {
 	case "failed":
 		event = "response.failed"
 	}
-	emit(event, map[string]any{"type": event, "response": s.object(s.status, true)})
+	emit(event, responsesStatusEvent{Response: s.object(s.status, true), Type: event})
 	s.finished = true
 }
 
@@ -932,6 +947,19 @@ func (s *responsesStream) emitTextDelta(text string, emit func(string, any)) {
 	emit(kind, &s.textDelta)
 }
 
+type responsesToolDelta struct {
+	Delta       string `json:"delta"`
+	ItemID      string `json:"item_id"`
+	OutputIndex int    `json:"output_index"`
+	Type        string `json:"type"`
+}
+
+func (s *responsesStream) emitToolDelta(itemID string, outputIndex int, delta string, emit func(string, any)) {
+	const kind = "response.function_call_arguments.delta"
+	s.toolDelta = responsesToolDelta{Delta: delta, ItemID: itemID, OutputIndex: outputIndex, Type: kind}
+	emit(kind, &s.toolDelta)
+}
+
 type responsesChatChunk struct {
 	ID, Model string
 	Choices   []struct {
@@ -976,12 +1004,7 @@ func (s *responsesStream) chatEvent(chunk *responsesChatChunk, st *streamStats, 
 		}
 		if call.Function.Arguments != "" {
 			tool.arguments.WriteString(call.Function.Arguments)
-			emit("response.function_call_arguments.delta", map[string]any{
-				"type":         "response.function_call_arguments.delta",
-				"item_id":      tool.itemID,
-				"output_index": tool.outputIndex,
-				"delta":        call.Function.Arguments,
-			})
+			s.emitToolDelta(tool.itemID, tool.outputIndex, call.Function.Arguments, emit)
 		}
 	}
 	if choice.FinishReason != "" {
@@ -1037,12 +1060,7 @@ func (s *responsesStream) anthropicEvent(event *responsesAnthropicEvent, st *str
 			if tool := s.tools[event.Index]; tool != nil {
 				partial := delta.PartialJSON
 				tool.arguments.WriteString(partial)
-				emit("response.function_call_arguments.delta", map[string]any{
-					"type":         "response.function_call_arguments.delta",
-					"item_id":      tool.itemID,
-					"output_index": tool.outputIndex,
-					"delta":        partial,
-				})
+				s.emitToolDelta(tool.itemID, tool.outputIndex, partial, emit)
 			}
 		}
 	case "content_block_stop":
@@ -1094,12 +1112,7 @@ func (s *responsesStream) commandCodeEvent(data []byte, st *streamStats, emit fu
 			"output_index": toolOutputIndex,
 			"item":         map[string]any{"id": toolItemID, "type": "function_call", "status": "in_progress", "call_id": tool.id, "name": tool.name, "arguments": ""},
 		})
-		emit("response.function_call_arguments.delta", map[string]any{
-			"type":         "response.function_call_arguments.delta",
-			"item_id":      toolItemID,
-			"output_index": toolOutputIndex,
-			"delta":        tool.argJSON,
-		})
+		s.emitToolDelta(toolItemID, toolOutputIndex, tool.argJSON, emit)
 		emit("response.function_call_arguments.done", map[string]any{
 			"type":         "response.function_call_arguments.done",
 			"item_id":      toolItemID,

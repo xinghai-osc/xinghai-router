@@ -65,7 +65,7 @@ func integrationService(t *testing.T, db *pgxpool.Pool) *Service {
 		subscriptionCache: newTTLCache[subscriptionRouteKey, subscriptionAccess](time.Minute),
 		keyTouchCache:     newTTLCache[string, struct{}](time.Minute),
 		sessionAffinity:   newSessionAffinityCache(time.Minute, 1024),
-		background:        newBackgroundWriter(),
+		background:        newBackgroundWriter(db),
 	}
 	t.Cleanup(func() { s.background.close(); s.limiter.close(); s.ipLimiter.close() })
 	return s
@@ -165,7 +165,7 @@ func TestIntegrationWalletReservationReleaseAndChargeConcurrent(t *testing.T) {
 	keyID := integrationKey(t, db, userID, "sk-xh-wallet-integration")
 	s := integrationService(t, db)
 	key := keyContext{userID: userID, keyID: keyID}
-	pricing := pricingRule{found: true, input: 1000, output: 1000, multiplier: 1}
+	pricing := pricingRule{found: true, input: 100, output: 100, multiplier: 1, currency: "CNY", exchangeRate: 1}
 	const requests = 20
 	results := make(chan error, requests)
 	var wg sync.WaitGroup
@@ -185,14 +185,14 @@ func TestIntegrationWalletReservationReleaseAndChargeConcurrent(t *testing.T) {
 			reserved++
 		}
 	}
-	if reserved == 0 || reserved >= requests {
-		t.Fatalf("unexpected reservations: %d", reserved)
+	if reserved != 9 {
+		t.Fatalf("expected nine 0.11 holds against a balance of 1, got %d", reserved)
 	}
 	var held float64
 	if err := db.QueryRow(context.Background(), `select reserved from user_wallets where user_id=$1`, userID).Scan(&held); err != nil {
 		t.Fatal(err)
 	}
-	if held <= 0 || held > 1 {
+	if held != 0.99 {
 		t.Fatalf("reserved=%v", held)
 	}
 	// Release every successful hold concurrently; this exercises the detached release path.

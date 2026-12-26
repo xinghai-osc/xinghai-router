@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -125,7 +126,30 @@ func (s *Service) contentPolicy(ctx context.Context) contentPolicySnapshot {
 }
 
 func normalizePolicyText(value string, caseSensitive bool) string {
-	value = strings.Join(strings.Fields(value), " ")
+	value = strings.TrimSpace(value)
+	var normalized strings.Builder
+	start, space := 0, -1
+	for i, r := range value {
+		if (r <= ' ' || r > unicode.MaxASCII) && unicode.IsSpace(r) {
+			if space < 0 {
+				space = i
+			}
+			continue
+		}
+		if space >= 0 && value[space:i] != " " {
+			if start == 0 {
+				normalized.Grow(len(value))
+			}
+			normalized.WriteString(value[start:space])
+			normalized.WriteByte(' ')
+			start = i
+		}
+		space = -1
+	}
+	if start > 0 {
+		normalized.WriteString(value[start:])
+		value = normalized.String()
+	}
 	if !caseSensitive {
 		value = strings.ToLower(value)
 	}
@@ -141,39 +165,44 @@ var policyTextKeys = map[string]bool{
 }
 
 func appendPolicyText(builder *strings.Builder, value any, key string) {
-	if builder.Len() >= maxPolicyScanBytes {
-		return
+	if builder.Len() < maxPolicyScanBytes {
+		appendPolicyValue(builder, nil, value, policyTextKeys[strings.ToLower(key)])
 	}
+}
+
+func appendPolicyValue(builder *strings.Builder, first *string, value any, selected bool) (full bool) {
 	switch item := value.(type) {
 	case string:
-		if key == "" || !policyTextKeys[strings.ToLower(key)] {
-			return
+		if !selected {
+			return false
+		}
+		if first != nil && builder.Len() == 0 {
+			if *first == "" && len(item) <= maxPolicyScanBytes {
+				*first = item
+				return len(item) == maxPolicyScanBytes
+			}
+			builder.Grow(min(len(*first)+1+len(item), maxPolicyScanBytes))
+			builder.WriteString(*first)
 		}
 		if builder.Len() > 0 {
 			builder.WriteByte('\n')
 		}
-		remaining := maxPolicyScanBytes - builder.Len()
-		if len(item) > remaining {
-			item = item[:remaining]
-		}
-		builder.WriteString(item)
+		builder.WriteString(item[:min(len(item), maxPolicyScanBytes-builder.Len())])
+		return builder.Len() == maxPolicyScanBytes
 	case []any:
 		for _, child := range item {
-			appendPolicyText(builder, child, key)
-			if builder.Len() >= maxPolicyScanBytes {
-				return
+			if appendPolicyValue(builder, first, child, selected) {
+				return true
 			}
 		}
 	case map[string]any:
 		for childKey, child := range item {
-			if policyTextKeys[strings.ToLower(childKey)] {
-				appendPolicyText(builder, child, childKey)
-			}
-			if builder.Len() >= maxPolicyScanBytes {
-				return
+			if policyTextKeys[strings.ToLower(childKey)] && appendPolicyValue(builder, first, child, true) {
+				return true
 			}
 		}
 	}
+	return false
 }
 
 func extractPolicyText(body []byte) string {
@@ -182,12 +211,12 @@ func extractPolicyText(body []byte) string {
 		return ""
 	}
 	var builder strings.Builder
+	var first string
 	if root, ok := payload.(map[string]any); ok {
-		for key, value := range root {
-			if policyTextKeys[strings.ToLower(key)] {
-				appendPolicyText(&builder, value, key)
-			}
-		}
+		appendPolicyValue(&builder, &first, root, false)
+	}
+	if builder.Len() == 0 {
+		return first
 	}
 	return builder.String()
 }
@@ -219,7 +248,12 @@ func redactPolicyTerm(value, term string, caseSensitive bool) string {
 
 func (s *Service) contentHash(value string) string {
 	mac := hmac.New(sha256.New, []byte(s.cfg.EncryptionKey))
-	_, _ = mac.Write([]byte(value))
+	buf := make([]byte, min(len(value), 4096))
+	for len(value) > 0 {
+		n := copy(buf, value)
+		_, _ = mac.Write(buf[:n])
+		value = value[n:]
+	}
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -295,29 +329,20 @@ func containsString(values []string, target string) bool {
 	return false
 }
 
-// recordContentAudit persists the content-policy decision for a request. It is
-// best-effort: the audit row has no foreign keys, so the insert runs on the
-// background writer and a slow database never adds latency to a gateway request.
 func (s *Service) recordContentAudit(ctx context.Context, key keyContext, model, endpoint string, requestBytes int, result contentPolicyResult, settings contentPolicySettings) {
-	if s.db == nil || !settings.Enabled {
+	if s.db == nil || s.background == nil || !settings.Enabled {
 		return
 	}
-	requestID := requestID(ctx)
-	userID, keyID := key.userID, key.keyID
-	decision := result.Decision
-	matchedRules := result.MatchedRuleIDs
-	contentLength := result.ContentLength
+	id, err := randomID()
+	if err != nil {
+		return
+	}
 	storedHash, storedExcerpt := result.ContentHash, result.Excerpt
 	if settings.StoreMode == "none" {
 		storedHash, storedExcerpt = "", ""
 	}
-	s.background.submit(func(ctx context.Context) {
-		id, err := randomID()
-		if err != nil {
-			return
-		}
-		_, _ = s.db.Exec(ctx, `insert into request_content_audits(id,request_id,user_id,api_key_id,model,endpoint,decision,matched_rule_ids,request_bytes,content_length,content_hash,excerpt) values($1,$2,$3,$4,$5,$6,$7,$8::text[],$9,$10,$11,$12) on conflict(request_id) do update set decision=excluded.decision,matched_rule_ids=excluded.matched_rule_ids,request_bytes=excluded.request_bytes,content_length=excluded.content_length,content_hash=excluded.content_hash,excerpt=excluded.excerpt`, id, requestID, userID, keyID, model, endpoint, decision, matchedRules, requestBytes, contentLength, storedHash, storedExcerpt)
-	})
+	enqueueBackground(s.background, s.background.audits, []any{id, requestID(ctx), key.userID, key.keyID, model, endpoint,
+		result.Decision, result.MatchedRuleIDs, requestBytes, result.ContentLength, storedHash, storedExcerpt})
 }
 
 func (s *Service) enforceContentPolicy(ctx context.Context, key keyContext, model, endpoint string, body []byte) (bool, context.Context) {

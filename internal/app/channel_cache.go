@@ -36,6 +36,7 @@ type quotaRouteKey struct {
 func (s *Service) invalidateChannels() {
 	s.channelCache.clear()
 	s.channelKeyCache.clear()
+	s.channelTouchCache.clear()
 }
 
 // invalidateQuotaAbsence drops the cached "key has no quota" answers. It is

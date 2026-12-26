@@ -12,11 +12,19 @@ func isResponsesLiteHeader(value string) bool {
 	return strings.EqualFold(strings.TrimSpace(value), "true")
 }
 
-func isResponsesLiteBody(body []byte) bool {
+func decodeResponsesPayload(body []byte) map[string]any {
 	var payload map[string]any
 	if json.Unmarshal(body, &payload) != nil {
-		return false
+		return nil
 	}
+	return payload
+}
+
+func isResponsesLiteBody(body []byte) bool {
+	return isResponsesLitePayload(decodeResponsesPayload(body))
+}
+
+func isResponsesLitePayload(payload map[string]any) bool {
 	metadata, _ := payload["client_metadata"].(map[string]any)
 	return isResponsesLiteHeader(firstString(metadata["ws_request_header_x_openai_internal_codex_responses_lite"]))
 }
@@ -32,8 +40,11 @@ func firstString(value any) string {
 // Responses Lite. It deliberately rejects unknown hosted tool types instead of
 // silently dropping them, because dropping a tool changes the request meaning.
 func normalizeResponsesLite(body []byte) ([]byte, bool, error) {
-	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+	return normalizeResponsesLitePayload(body, decodeResponsesPayload(body))
+}
+
+func normalizeResponsesLitePayload(body []byte, payload map[string]any) ([]byte, bool, error) {
+	if payload == nil {
 		return body, false, fmt.Errorf("responses Lite request must be a JSON object")
 	}
 	changed := false

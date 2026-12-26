@@ -27,6 +27,9 @@ type Service struct {
 	activeUsage            activeUsageTracker
 	cfg                    Config
 	db                     *pgxpool.Pool
+	settlementSlots        chan struct{}
+	reservationWrites      walletWriteQueue
+	settlementWrites       walletWriteQueue
 	httpClient             *http.Client
 	streamClient           *http.Client
 	limiter                rateLimiter
@@ -54,6 +57,7 @@ type Service struct {
 	channelKeyCache        *ttlCache[int64, []channelKeyCredential]
 	subscriptionCache      *ttlCache[subscriptionRouteKey, subscriptionAccess]
 	channelQuotaCache      *ttlCache[int64, bool]
+	channelTouchCache      *ttlCache[channelTouch, struct{}]
 	quotaAbsentCache       *ttlCache[quotaRouteKey, struct{}]
 	promptCache            *promptPrefixCache
 	sessionAffinity        *sessionAffinityCache
@@ -157,6 +161,8 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 	s := &Service{
 		cfg:                    cfg,
 		db:                     db,
+		settlementSlots:        make(chan struct{}, db.Stat().MaxConns()),
+		reservationWrites:      walletWriteQueue{parallelism: reservationWriteParallelism},
 		httpClient:             newHTTPClient(0),
 		streamClient:           newStreamClient(),
 		limiter:                limits[0],
@@ -164,7 +170,7 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 		rankingsLimiter:        limits[2],
 		performanceLimiter:     limits[3],
 		redisReadiness:         redisReadiness,
-		background:             newBackgroundWriter(),
+		background:             newBackgroundWriter(db),
 		pricingCache:           newTTLCache[string, pricingRule](pricingCacheTTL),
 		groupCache:             newTTLCache[string, float64](groupCacheTTL),
 		groupConcurrencyCache:  newTTLCache[string, int](groupCacheTTL),
@@ -191,6 +197,9 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 		modelConsentCache:      newTTLCache[string, bool](groupCacheTTL),
 		userConsentCache:       newTTLCache[string, bool](groupCacheTTL),
 		migration:              migrationStatus{mu: &sync.Mutex{}},
+	}
+	if cfg.DeploymentMode == "single" {
+		s.channelTouchCache = newTTLCache[channelTouch, struct{}](5 * time.Second)
 	}
 	if cfg.DeploymentMode == "cluster" {
 		s.concurrencyLeases, err = newConcurrencyLeaseManager(cfg.RedisURL, cfg.ConcurrencyLeaseTTL)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -248,6 +250,23 @@ func requestSessionID(ctx context.Context, r *http.Request, body []byte, userID 
 	return sessionIdentity{session: opencodeSessionID(ctx, "")}
 }
 
+const sessionContentPrefixBytes = 2 * sessionReferenceTextLimit
+
+type sessionMessageContent json.RawMessage
+
+func (c *sessionMessageContent) UnmarshalJSON(raw []byte) error {
+	if len(raw) > sessionContentPrefixBytes+2 && raw[0] == '"' {
+		prefix := raw[1 : sessionContentPrefixBytes+1]
+		if bytes.IndexByte(prefix, '\\') < 0 && utf8.Valid(prefix) &&
+			len(prefix)-bytes.Count(prefix, []byte(" ")) >= sessionReferenceTextLimit {
+			*c = append((*c)[:0], raw[:sessionContentPrefixBytes+1]...)
+			*c = append(*c, '"')
+			return nil
+		}
+	}
+	return (*json.RawMessage)(c).UnmarshalJSON(raw)
+}
+
 // conversationReference derives a stable identity for a chat conversation from
 // its request body: the system prompt plus the first user message, hashed. Every
 // later turn repeats that head, so a conversation keeps one reference from its
@@ -258,10 +277,17 @@ func conversationReference(body []byte, userID string) string {
 	if len(body) == 0 {
 		return ""
 	}
+	if len(body) <= sessionContentPrefixBytes+2 {
+		return sessionReferenceForMessages[json.RawMessage](body, userID)
+	}
+	return sessionReferenceForMessages[sessionMessageContent](body, userID)
+}
+
+func sessionReferenceForMessages[T ~[]byte](body []byte, userID string) string {
 	var payload struct {
 		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
+			Role    string `json:"role"`
+			Content T      `json:"content"`
 		} `json:"messages"`
 	}
 	if json.Unmarshal(body, &payload) != nil {
@@ -272,11 +298,11 @@ func conversationReference(body []byte, userID string) string {
 		switch strings.ToLower(strings.TrimSpace(message.Role)) {
 		case "system", "developer":
 			if system == "" {
-				system = sessionReferenceText(message.Content)
+				system = sessionReferenceText(json.RawMessage(message.Content))
 			}
 		case "user":
 			if first == "" {
-				first = sessionReferenceText(message.Content)
+				first = sessionReferenceText(json.RawMessage(message.Content))
 			}
 		}
 		if first != "" {
@@ -295,6 +321,13 @@ func conversationReference(body []byte, userID string) string {
 func sessionReferenceText(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
+	}
+	const prefixLimit = sessionReferenceTextLimit * 4
+	if raw[0] == '"' && len(raw) > prefixLimit+2 {
+		prefix := raw[1 : 1+prefixLimit]
+		if bytes.IndexByte(prefix, '\\') < 0 && utf8.Valid(prefix) {
+			return boundSessionText(string(prefix))
+		}
 	}
 	var text string
 	if json.Unmarshal(raw, &text) == nil {

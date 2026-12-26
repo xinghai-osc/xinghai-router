@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -22,7 +23,8 @@ const redisPoolSize = 8
 
 type redisConnection struct {
 	net.Conn
-	reader *bufio.Reader
+	reader      *bufio.Reader
+	interrupted chan struct{}
 }
 
 type redisLimiter struct {
@@ -131,13 +133,18 @@ func (l *redisLimiter) command(ctx context.Context, args ...string) (reply any, 
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	// When the limiter shuts down, the command's context must be cancelled too:
 	// a stalled read is interrupted by closing the connection, which is what
 	// lets close() take the gate instead of waiting out the full timeout.
-	stopClose := context.AfterFunc(l.lifecycle, cancel)
-	defer stopClose()
+	var cancel context.CancelFunc
+	if ctx == context.Background() {
+		ctx, cancel = context.WithTimeout(l.lifecycle, timeout)
+	} else {
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		stopClose := context.AfterFunc(l.lifecycle, cancel)
+		defer stopClose()
+	}
+	defer cancel()
 	if l.lifecycle.Err() != nil {
 		return nil, net.ErrClosed
 	}
@@ -199,14 +206,16 @@ func (l *redisLimiter) command(ctx context.Context, args ...string) (reply any, 
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
-	interrupted := make(chan struct{})
+	if conn.interrupted == nil {
+		conn.interrupted = make(chan struct{})
+	}
 	stopIO := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
-		close(interrupted)
+		close(conn.interrupted)
 	})
 	defer func() {
 		if !stopIO() {
-			<-interrupted
+			<-conn.interrupted
 		}
 	}()
 	if fresh {
@@ -351,19 +360,28 @@ func (l *redisLimiter) close() {
 // cleanup is a no-op for the Redis backend; entry expiry is handled by Redis.
 func (l *redisLimiter) cleanup() {}
 
+type redisCommandBuffer [1024]byte
+
+var redisCommandBuffers = sync.Pool{New: func() any { return new(redisCommandBuffer) }}
+
 func writeCommand(w io.Writer, args ...string) error {
-	var b strings.Builder
-	b.WriteString("*")
-	b.WriteString(strconv.Itoa(len(args)))
-	b.WriteString("\r\n")
+	buf := redisCommandBuffers.Get().(*redisCommandBuffer)
+	b := append(buf[:0], '*')
+	b = strconv.AppendInt(b, int64(len(args)), 10)
+	b = append(b, '\r', '\n')
 	for _, arg := range args {
-		b.WriteString("$")
-		b.WriteString(strconv.Itoa(len(arg)))
-		b.WriteString("\r\n")
-		b.WriteString(arg)
-		b.WriteString("\r\n")
+		b = append(b, '$')
+		b = strconv.AppendInt(b, int64(len(arg)), 10)
+		b = append(b, '\r', '\n')
+		b = append(b, arg...)
+		b = append(b, '\r', '\n')
 	}
-	_, err := io.WriteString(w, b.String())
+	n, err := w.Write(b)
+	if err == nil && n != len(b) {
+		err = io.ErrShortWrite
+	}
+	clear(buf[:])
+	redisCommandBuffers.Put(buf)
 	return err
 }
 
@@ -372,24 +390,29 @@ func readReply(r *bufio.Reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	line, err := r.ReadString('\n')
+	line, err := r.ReadSlice('\n')
+	if err == bufio.ErrBufferFull {
+		first := bytes.Clone(line)
+		line, err = r.ReadBytes('\n')
+		line = append(first, line...)
+	}
 	if err != nil {
 		return nil, err
 	}
-	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	line = bytes.TrimSuffix(line[:len(line)-1], []byte{'\r'})
 	switch prefix {
 	case '+':
-		return line, nil
+		return string(line), nil
 	case '-':
-		return nil, errors.New(line)
+		return nil, errors.New(string(line))
 	case ':':
-		n, err := strconv.ParseInt(line, 10, 64)
+		n, err := strconv.ParseInt(string(line), 10, 64)
 		if err != nil {
 			return nil, err
 		}
 		return n, nil
 	case '$':
-		n, err := strconv.Atoi(line)
+		n, err := strconv.Atoi(string(line))
 		if err != nil {
 			return nil, err
 		}
@@ -402,7 +425,7 @@ func readReply(r *bufio.Reader) (any, error) {
 		}
 		return string(buf[:n]), nil
 	case '*':
-		n, err := strconv.Atoi(line)
+		n, err := strconv.Atoi(string(line))
 		if err != nil {
 			return nil, err
 		}

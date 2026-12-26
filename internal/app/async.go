@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -19,20 +21,23 @@ const (
 // bookkeeping and api-key last-used stamps. Billing and request logs stay synchronous.
 type backgroundWriter struct {
 	tasks   chan func(context.Context)
+	audits  chan []any
 	wg      sync.WaitGroup
 	dropped atomic.Int64
-	closed  atomic.Bool
+	mu      sync.RWMutex
+	closed  bool
 	stop    context.CancelFunc
 	once    sync.Once
 }
 
-func newBackgroundWriter() *backgroundWriter {
+func newBackgroundWriter(db *pgxpool.Pool) *backgroundWriter {
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &backgroundWriter{tasks: make(chan func(context.Context), backgroundQueueSize), stop: cancel}
+	w := &backgroundWriter{tasks: make(chan func(context.Context), backgroundQueueSize), audits: make(chan []any, backgroundQueueSize), stop: cancel}
 	for i := 0; i < backgroundWorkers; i++ {
 		w.wg.Add(1)
 		go w.run(ctx)
 	}
+	w.wg.Go(func() { w.runAudits(ctx, db) })
 	go w.reportDrops(ctx)
 	return w
 }
@@ -63,17 +68,22 @@ func (w *backgroundWriter) reportDrops(ctx context.Context) {
 
 // submit queues a task, dropping it when the queue is saturated so a slow database
 // never adds latency to or blocks a gateway request.
-func (w *backgroundWriter) submit(task func(context.Context)) {
-	if w == nil || w.closed.Load() {
-		return
+func (w *backgroundWriter) submit(task func(context.Context)) bool {
+	return w != nil && enqueueBackground(w, w.tasks, task)
+}
+
+func enqueueBackground[T any](w *backgroundWriter, queue chan T, task T) bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.closed {
+		return false
 	}
-	// A request still in flight during shutdown can reach here after close() has closed
-	// the channel; drop the task rather than panicking inside the handler.
-	defer func() { _ = recover() }()
 	select {
-	case w.tasks <- task:
+	case queue <- task:
+		return true
 	default:
 		w.dropped.Add(1)
+		return false
 	}
 }
 
@@ -82,8 +92,11 @@ func (w *backgroundWriter) close() {
 		return
 	}
 	w.once.Do(func() {
-		w.closed.Store(true)
+		w.mu.Lock()
+		w.closed = true
 		close(w.tasks)
+		close(w.audits)
+		w.mu.Unlock()
 		w.wg.Wait()
 		w.stop()
 	})

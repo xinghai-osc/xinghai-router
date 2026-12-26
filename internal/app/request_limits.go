@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -119,7 +120,14 @@ func readRequestBodyLimited(w http.ResponseWriter, r *http.Request, timeout time
 			return nil, deadlineErr
 		}
 	}
-	body, err = io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	reader := io.LimitReader(r.Body, maxBytes+1)
+	if r.ContentLength > 512 && r.ContentLength <= 256<<10 {
+		buf := bytes.NewBuffer(make([]byte, 0, int(r.ContentLength)+bytes.MinRead))
+		_, err = buf.ReadFrom(reader)
+		body = buf.Bytes()
+	} else {
+		body, err = io.ReadAll(reader)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -87,14 +87,13 @@ func (s *Service) recordUnsettledUsage(ctx context.Context, key keyContext, mode
 		return
 	}
 	bill.Cost, bill.Amount = 0, "0.00000000"
-	factsJSON, _ := json.Marshal(bill.Usage)
 	billJSON, _ := json.Marshal(bill)
 	prompt, cached, completion := bill.Usage.LegacyTokens()
 	settleCtx, cancel := detach(ctx, settlementTimeout)
 	defer cancel()
 	_, err = s.db.Exec(settleCtx, `insert into usage_records(id,request_id,user_id,api_key_id,model,prompt_tokens,cached_prompt_tokens,completion_tokens,cost,status,usage_facts,billing_snapshot)
-		values($1::uuid,$2,$3,$4::uuid,$5,$6,$7,$8,0,$9,$10::jsonb,$11::jsonb)
-		on conflict(request_id) do nothing`, usageID, requestID(ctx), key.userID, key.keyID, model, prompt, cached, completion, bill.Status, factsJSON, billJSON)
+		values($1::uuid,$2,$3,$4::uuid,$5,$6,$7,$8,0,$9,$10::jsonb->'usage',$10::jsonb)
+		on conflict(request_id) do nothing`, usageID, requestID(ctx), key.userID, key.keyID, model, prompt, cached, completion, bill.Status, billJSON)
 	if err != nil {
 		log.Printf("recordUnsettledUsage failed request=%s: %v", requestID(ctx), err)
 	}

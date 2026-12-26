@@ -14,13 +14,19 @@ import (
 // enforcement is acceptable, and the cache removes the aggregation query from
 // the retry loop of every proxied request.
 func (s *Service) checkChannelQuota(ctx context.Context, channelID int64, model string) error {
-	cached, ok, generation := s.channelQuotaCache.lookupGeneration(channelID)
-	if ok {
-		if cached {
-			return nil
-		}
+	allowed, err := s.channelQuotaCache.get(ctx, channelID, func(ctx context.Context) (bool, error) {
+		return s.loadChannelQuota(ctx, channelID)
+	})
+	if err != nil {
+		return err
+	}
+	if !allowed {
 		return errInvalid
 	}
+	return nil
+}
+
+func (s *Service) loadChannelQuota(ctx context.Context, channelID int64) (bool, error) {
 	rows, err := s.db.Query(ctx, `select q.max_requests,q.max_tokens,agg.requests,agg.tokens
 	from channel_quota_limits q
 	cross join lateral (
@@ -30,7 +36,7 @@ func (s *Service) checkChannelQuota(ctx context.Context, channelID int64, model 
 	) agg
 	where q.channel_id=$1 and (q.max_requests is not null or q.max_tokens is not null)`, channelID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rows.Close()
 	allowed := true
@@ -38,20 +44,13 @@ func (s *Service) checkChannelQuota(ctx context.Context, channelID int64, model 
 		var maxRequests, maxTokens *int64
 		var count, tokens int64
 		if rows.Scan(&maxRequests, &maxTokens, &count, &tokens) != nil {
-			return errInvalid
+			return false, errInvalid
 		}
 		if (maxRequests != nil && count >= *maxRequests) || (maxTokens != nil && tokens >= *maxTokens) {
 			allowed = false
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	s.channelQuotaCache.storeIfGeneration(channelID, allowed, generation)
-	if !allowed {
-		return errInvalid
-	}
-	return nil
+	return allowed, rows.Err()
 }
 
 // channelQuotaUsage returns the current usage and limits for a channel, grouped by window.

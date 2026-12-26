@@ -276,7 +276,6 @@ func resolveThinkingPrices(prices DimensionPrices, level string, input, cached, 
 	return selected.InputPerMillion, selected.CachedInputPerMillion, selected.OutputPerMillion
 }
 func effectiveDimensionPrices(prices DimensionPrices, input, output float64) DimensionPrices {
-	prices = cloneDimensionPrices(prices)
 	fallback := func(value *float64, otherwise float64) *float64 {
 		if value != nil {
 			return value
@@ -319,7 +318,11 @@ func hasBillableTokenUsage(facts UsageFacts) bool {
 }
 
 func calculateBill(facts UsageFacts, pricing pricingRule, groupMultiplier float64) (BillingSnapshot, error) {
-	pricing = freezePricing(pricing, time.Now())
+	if pricing.pricedAt.IsZero() {
+		pricing = freezePricing(pricing, time.Now())
+	} else {
+		pricing.dimensions = cloneDimensionPrices(pricing.dimensions)
+	}
 	if pricing.billingMode == "" {
 		pricing.billingMode = "token"
 	}
@@ -332,7 +335,7 @@ func calculateBill(facts UsageFacts, pricing pricingRule, groupMultiplier float6
 		Pricing: BillingPricing{
 			Version: pricing.version, PricedAt: pricing.pricedAt, BillingMode: pricing.billingMode, Currency: currency, ThinkingLevel: pricing.thinkingLevel, ServiceTier: pricing.serviceTier,
 			InputPerMillion: pricing.input, CachedInputPerMillion: pricing.cachedInput, OutputPerMillion: pricing.output,
-			DimensionPrices: cloneDimensionPrices(pricing.dimensions),
+			DimensionPrices: pricing.dimensions,
 		},
 		Exchange:    BillingExchange{Currency: currency, BaseCurrency: "POINTS", RateToBase: pricing.exchangeRate},
 		Multipliers: BillingMultipliers{Model: pricing.multiplier, Group: groupMultiplier},
@@ -378,7 +381,7 @@ func calculateBill(facts UsageFacts, pricing pricingRule, groupMultiplier float6
 		snapshot.Pricing.Version = hex.EncodeToString(hash[:])
 	}
 	snapshot.Usage.PricingVersion = snapshot.Pricing.Version
-	amount, err := snapshot.Recompute()
+	amount, err := snapshot.computeValidatedAmount()
 	if err != nil {
 		return fail(err)
 	}
@@ -412,6 +415,9 @@ func (snapshot BillingSnapshot) validatePricing() error {
 }
 
 func billingDecimal(value float64) *big.Rat {
+	if value >= 0 && value <= 1<<53 && value == math.Trunc(value) {
+		return new(big.Rat).SetInt64(int64(value))
+	}
 	decimal, _ := new(big.Rat).SetString(strconv.FormatFloat(value, 'f', -1, 64))
 	return decimal
 }
@@ -434,17 +440,31 @@ func (snapshot BillingSnapshot) Recompute() (string, error) {
 	if err := snapshot.validatePricing(); err != nil {
 		return "", err
 	}
-	facts := snapshot.Usage
-	if _, err := billingUsageTokens(facts); err != nil {
+	if _, err := billingUsageTokens(snapshot.Usage); err != nil {
 		return "", err
 	}
 	prices := snapshot.Pricing
-	dimensions := effectiveDimensionPrices(prices.DimensionPrices, prices.InputPerMillion, prices.OutputPerMillion)
+	snapshot.Pricing.DimensionPrices = effectiveDimensionPrices(prices.DimensionPrices, prices.InputPerMillion, prices.OutputPerMillion)
+	return snapshot.computeValidatedAmount()
+}
+
+func (snapshot *BillingSnapshot) computeValidatedAmount() (string, error) {
+	facts := snapshot.Usage
+	prices := snapshot.Pricing
+	dimensions := prices.DimensionPrices
 	total := new(big.Rat)
-	add := func(quantity *big.Rat, rate float64, unit int64) {
-		amount := new(big.Rat).Mul(quantity, billingDecimal(rate))
-		amount.Quo(amount, new(big.Rat).SetInt64(unit))
-		total.Add(total, amount)
+	add := func(quantity *big.Rat, rate float64) {
+		if rate == 0 {
+			return
+		}
+		if rate != 1 {
+			quantity.Mul(quantity, billingDecimal(rate))
+		}
+		if total.Sign() == 0 {
+			total.Set(quantity)
+		} else {
+			total.Add(total, quantity)
+		}
 	}
 	if prices.BillingMode != "image" {
 		counts := []struct {
@@ -462,8 +482,14 @@ func (snapshot BillingSnapshot) Recompute() (string, error) {
 			{facts.ImageInputTokens, *dimensions.ImageInputPerMillion},
 			{facts.ImageOutputTokens, *dimensions.ImageOutputPerMillion},
 		}
+		var quantity big.Rat
 		for _, count := range counts {
-			add(new(big.Rat).SetInt64(count.quantity), count.rate, 1_000_000)
+			if count.quantity != 0 && count.rate != 0 {
+				add(quantity.SetInt64(count.quantity), count.rate)
+			}
+		}
+		if total.Sign() != 0 {
+			total.Quo(total, big.NewRat(1_000_000, 1))
 		}
 		if prices.BillingMode != "token" {
 			seconds := []struct {
@@ -481,20 +507,20 @@ func (snapshot BillingSnapshot) Recompute() (string, error) {
 				if dimension.rate == nil {
 					return "", fmt.Errorf("%s is not configured", dimension.name)
 				}
-				add(billingDecimal(dimension.quantity), *dimension.rate, 1)
+				add(billingDecimal(dimension.quantity), *dimension.rate)
 			}
 			if facts.AudioCharacters > 0 {
 				if dimensions.AudioPerMillionCharacters == nil {
 					return "", fmt.Errorf("audio_per_million_characters is not configured")
 				}
-				add(new(big.Rat).SetInt64(facts.AudioCharacters), *dimensions.AudioPerMillionCharacters, 1_000_000)
+				add(big.NewRat(facts.AudioCharacters, 1_000_000), *dimensions.AudioPerMillionCharacters)
 			}
 		}
 		if facts.ToolCalls > 0 {
 			if dimensions.ToolPerCall == nil {
 				return "", fmt.Errorf("tool_per_call is not configured")
 			}
-			add(new(big.Rat).SetInt64(facts.ToolCalls), *dimensions.ToolPerCall, 1)
+			add(new(big.Rat).SetInt64(facts.ToolCalls), *dimensions.ToolPerCall)
 		}
 	}
 	if facts.ImageCount > 0 {
@@ -502,28 +528,25 @@ func (snapshot BillingSnapshot) Recompute() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		add(new(big.Rat).SetInt64(facts.ImageCount), image.Price, 1)
+		add(new(big.Rat).SetInt64(facts.ImageCount), image.Price)
 	}
-	total.Mul(total, billingDecimal(snapshot.Exchange.RateToBase))
-	total.Mul(total, billingDecimal(snapshot.Multipliers.Model))
-	total.Mul(total, billingDecimal(snapshot.Multipliers.Group))
+	if total.Sign() == 0 || snapshot.Multipliers.Model == 0 || snapshot.Multipliers.Group == 0 {
+		return "0.00000000", nil
+	}
+	for _, factor := range [...]float64{snapshot.Exchange.RateToBase, snapshot.Multipliers.Model, snapshot.Multipliers.Group} {
+		if factor != 1 {
+			total.Mul(total, billingDecimal(factor))
+		}
+	}
 	amount := billingRound(total)
-	value, _ := new(big.Rat).SetString(amount)
-	maximum, _ := new(big.Rat).SetString(billingMaxAmount)
-	if value.Cmp(maximum) > 0 {
+	if len(amount) > len(billingMaxAmount) {
 		return "", fmt.Errorf("billing amount exceeds numeric(20,8)")
 	}
 	return amount, nil
 }
 
 func billingRound(amount *big.Rat) string {
-	scaled := new(big.Rat).Mul(amount, big.NewRat(100_000_000, 1))
-	quotient, remainder := new(big.Int), new(big.Int)
-	quotient.QuoRem(scaled.Num(), scaled.Denom(), remainder)
-	if new(big.Int).Lsh(remainder, 1).Cmp(scaled.Denom()) >= 0 {
-		quotient.Add(quotient, big.NewInt(1))
-	}
-	return new(big.Rat).SetFrac(quotient, big.NewInt(100_000_000)).FloatString(billingScale)
+	return amount.FloatString(billingScale)
 }
 
 func (snapshot *BillingSnapshot) ApplyCap(limit float64) error {

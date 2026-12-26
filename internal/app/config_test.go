@@ -81,6 +81,25 @@ func TestLoadConfigDefaultsAndFlags(t *testing.T) {
 	}
 }
 
+func TestLoadConfigAPIKeyRPM(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	t.Setenv("ENCRYPTION_KEY", "unit-test-encryption-key-not-for-prod")
+	t.Setenv("IP_RATE_LIMIT_PER_MINUTE", "7")
+	for raw, want := range map[string]int{"": 60, " 1200 ": 1200, "1": 1} {
+		t.Setenv("API_KEY_RATE_LIMIT_PER_MINUTE", raw)
+		cfg, err := LoadConfig()
+		if err != nil || cfg.RateLimitPerMinute != want || cfg.IPRateLimitPerMinute != 7 {
+			t.Fatalf("RPM %q: api=%d ip=%d err=%v", raw, cfg.RateLimitPerMinute, cfg.IPRateLimitPerMinute, err)
+		}
+	}
+	for _, raw := range []string{"0", "-5", "1.5", "2147483648"} {
+		t.Setenv("API_KEY_RATE_LIMIT_PER_MINUTE", raw)
+		if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "API_KEY_RATE_LIMIT_PER_MINUTE") {
+			t.Fatalf("accepted invalid RPM %q: %v", raw, err)
+		}
+	}
+}
+
 func TestLoadConfigCorptchaEnabled(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://router:pass@localhost:5432/router")
 	t.Setenv("ENCRYPTION_KEY", "unit-test-encryption-key-not-for-prod")

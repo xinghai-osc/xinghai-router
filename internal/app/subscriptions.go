@@ -1870,15 +1870,18 @@ type subscriptionAccess struct {
 // OveragePolicy tells the gateway whether to fall through to wallet billing
 // ('allow_wallet') or reject ('block') once the quota is used up.
 func (s *Service) subscriptionCoversModel(ctx context.Context, key keyContext, model string) (subscriptionAccess, error) {
-	cacheKey := subscriptionRouteKey{
+	return s.subscriptionCache.get(ctx, subscriptionKeyFor(key, model), func(ctx context.Context) (subscriptionAccess, error) {
+		return s.loadSubscriptionCoversModel(ctx, key, model)
+	})
+}
+
+func subscriptionKeyFor(key keyContext, model string) subscriptionRouteKey {
+	return subscriptionRouteKey{
 		userID:         key.userID,
 		groupID:        key.groupID,
 		model:          model,
 		subscriptionID: key.subscriptionID,
 	}
-	return s.subscriptionCache.get(ctx, cacheKey, func(ctx context.Context) (subscriptionAccess, error) {
-		return s.loadSubscriptionCoversModel(ctx, key, model)
-	})
 }
 
 func (s *Service) loadSubscriptionCoversModel(ctx context.Context, key keyContext, model string) (subscriptionAccess, error) {
