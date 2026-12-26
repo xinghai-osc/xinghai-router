@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { DEFAULT_THEME_MODE, DEFAULT_THEME_PRESET, MODE_STORAGE_KEY, PRESET_STORAGE_KEY, THEME_PRESETS } from '~/composables/useTheme'
 import { clearLegacySession, setReauthenticationHandler } from '~/src/api'
+import { BRAND_ICON_URL } from '~/src/frontend-version'
 
 const noFlashTheme = `(()=>{const d=document.documentElement;try{const m=localStorage.getItem('${MODE_STORAGE_KEY}'),p=localStorage.getItem('${PRESET_STORAGE_KEY}');d.dataset.theme=m==='dark'||m==='light'?m:'${DEFAULT_THEME_MODE}';d.dataset.preset=${JSON.stringify(THEME_PRESETS.map(preset => preset.value))}.includes(p)?p:'${DEFAULT_THEME_PRESET}'}catch(e){d.dataset.theme='${DEFAULT_THEME_MODE}';d.dataset.preset='${DEFAULT_THEME_PRESET}'}})()`
 const { settings, loadSiteSettings } = useSiteSettings()
@@ -31,7 +32,7 @@ onBeforeUnmount(() => {
 
 useHead({
   htmlAttrs: { lang: computed(() => locale.value === 'en' ? 'en' : locale.value === 'zh-Hant' ? 'zh-TW' : 'zh-CN') },
-  link: [{ rel: 'icon', type: 'image/svg+xml', href: computed(() => settings.value.icon_url || '/_nuxt/v1/site/favicon.svg') }],
+  link: [{ rel: 'icon', type: 'image/svg+xml', href: computed(() => settings.value.icon_url || BRAND_ICON_URL) }],
   script: [{ innerHTML: noFlashTheme, tagPosition: 'head' }],
   meta: [{ name: 'color-scheme', content: 'light dark' }],
 })

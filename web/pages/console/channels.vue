@@ -577,6 +577,21 @@ function parseOverrideSet(value: string): Record<string, unknown> | null {
   return parsed as Record<string, unknown>
 }
 
+const parsedOverrides = computed(() => parseOverrideSet(form.set_fields))
+const upstreamServiceTier = computed({
+  get() {
+    const tier = parsedOverrides.value?.service_tier
+    return typeof tier === 'string' ? tier : ''
+  },
+  set(tier: string) {
+    if (!parsedOverrides.value) return
+    const fields = { ...parsedOverrides.value }
+    if (tier) fields.service_tier = tier
+    else delete fields.service_tier
+    form.set_fields = Object.keys(fields).length ? JSON.stringify(fields, null, 2) : ''
+  },
+})
+
 function validateUpstreamPath(value: string): string {
   if (!value) return ''
   if (new TextEncoder().encode(value).length > 2048 || !value.startsWith('/') || value.startsWith('//') || value.includes('?') || value.includes('#') || value.includes('\\') || [...value].some(char => {
@@ -700,9 +715,13 @@ async function save() {
   }
 
   const overrideFields = parseOverrideFields(form.delete_fields)
-  const overrideSet = parseOverrideSet(form.set_fields)
+  const overrideSet = parsedOverrides.value
   if (overrideSet === null) {
     formError.value = t('admin.requestOverridesInvalid')
+    return
+  }
+  if ('service_tier' in overrideSet && !/^[a-z][a-z0-9_-]{0,31}$/.test(upstreamServiceTier.value)) {
+    formError.value = t('admin.upstreamServiceTierInvalid')
     return
   }
   const overrideSetKeys = Object.keys(overrideSet)
@@ -1439,6 +1458,19 @@ function quotaUsageForWindow(window: string) {
             mono
             :placeholder="t('admin.concurrencyPlaceholder')"
           />
+        </UiField>
+
+        <UiField :label="t('admin.upstreamServiceTier')" :hint="t('admin.upstreamServiceTierHint')">
+          <UiInput
+            v-model="upstreamServiceTier"
+            mono
+            list="channel-service-tiers"
+            :disabled="!parsedOverrides"
+            :placeholder="t('admin.upstreamServiceTierPlaceholder')"
+          />
+          <datalist id="channel-service-tiers">
+            <option v-for="tier in ['auto', 'default', 'priority', 'fast', 'flex', 'scale', 'standard_only']" :key="tier" :value="tier" />
+          </datalist>
         </UiField>
 
         <UiField :label="t('admin.requestOverrideDelete')" :hint="t('admin.requestOverrideDeleteHint')">

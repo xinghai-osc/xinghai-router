@@ -66,6 +66,13 @@
   }
 }
 
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -73,6 +80,10 @@
   to {
     opacity: 1;
   }
+}
+
+@keyframes fade-out {
+  to { opacity: 0; }
 }
 
 @keyframes rise {
@@ -86,10 +97,10 @@
   }
 }
 
-@keyframes slide-in-right {
+@keyframes slide-in {
   from {
     opacity: 0;
-    transform: translateX(100%);
+    transform: translateX(var(--slide-offset, 100%));
   }
   to {
     opacity: 1;
@@ -97,33 +108,82 @@
   }
 }
 
-@keyframes hero-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
+@keyframes slide-out {
   to {
-    opacity: 1;
-    transform: translateY(0);
+    opacity: 0;
+    transform: translateX(var(--slide-offset, 100%));
   }
 }
 
 @utility animate-slide-in {
-  animation: slide-in-right var(--motion-duration) ease-out;
+  animation: slide-in var(--motion-duration) ease-out;
+
+  &[data-state='closed'] {
+    animation-name: slide-out;
+  }
 }
 
 @utility animate-pop {
   animation: pop-in var(--motion-duration) ease-out;
+
+  &[data-state='closed'] {
+    animation-name: pop-out;
+  }
 }
 
 @utility animate-fade {
   animation: fade-in var(--motion-duration) ease-out;
+
+  &[data-state='closed'] {
+    animation-name: fade-out;
+  }
 }
 
 @utility animate-rise {
-  animation: rise var(--motion-enter-duration) ease-out both;
+  animation: rise var(--motion-enter-duration) ease-out backwards;
 }
 
-@utility animate-hero-enter {
-  animation: hero-enter var(--motion-enter-duration) ease-out both;
+@utility stagger-in {
+  @media (prefers-reduced-motion: no-preference) {
+    & > * {
+      @apply animate-rise;
+    }
+
+    & > :nth-child(2) { animation-delay: 35ms; }
+    & > :nth-child(3) { animation-delay: 70ms; }
+    & > :nth-child(4) { animation-delay: 105ms; }
+    & > :nth-child(n+5) { animation-delay: 140ms; }
+  }
+}
+
+@utility scroll-reveal {
+  @supports (animation-timeline: view()) and (animation-range: entry 80px) {
+    @media (prefers-reduced-motion: no-preference) {
+      &:not(:focus-within) {
+        animation: rise linear backwards;
+        animation-timeline: view();
+        animation-range: entry 0% entry 80px;
+      }
+    }
+  }
+}
+
+@utility tab-indicator {
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  width: var(--reka-tabs-indicator-size);
+  transform: translateX(var(--reka-tabs-indicator-position));
+  transition: transform var(--motion-duration) ease-out;
+}
+
+@keyframes draw-check {
+  from { stroke-dashoffset: 24; }
+}
+
+@utility animate-check {
+  @media (prefers-reduced-motion: no-preference) {
+    stroke-dasharray: 24;
+    animation: draw-check var(--motion-duration) ease-out;
+  }
 }

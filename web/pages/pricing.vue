@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, Search, SearchX } from 'lucide-vue-next'
-import { filterAndSort, FILTER_ALL, PAGE_SIZE, type SquareModel, type TokenUnit } from '~/src/marketplace'
+import { filterAndSort, FILTER_ALL, PAGE_SIZE, type TokenUnit } from '~/src/marketplace'
 
 const { t } = useI18n()
 const { settings } = useSiteSettings()
@@ -17,9 +17,6 @@ const search = ref('')
 const group = ref(FILTER_ALL)
 const unit = ref<TokenUnit>('M')
 const page = ref(1)
-
-const detailOpen = ref(false)
-const selected = ref<SquareModel | null>(null)
 
 const groupOptions = computed(() => [
   { value: FILTER_ALL, label: t('site.sqAllGroups') },
@@ -47,11 +44,6 @@ const UNITS: { value: TokenUnit; labelKey: string }[] = [
 
 watch([search, group], () => { page.value = 1 })
 watch(totalPages, (next) => { if (page.value > next) page.value = next })
-
-function openDetail(model: SquareModel) {
-  selected.value = model
-  detailOpen.value = true
-}
 
 onMounted(() => {
   loadPlans()
@@ -174,13 +166,11 @@ onMounted(() => {
 
       <template v-else>
         <div class="mt-6">
-          <MarketplaceModelTable :models="paged" :group="group" :unit="unit" @select="openDetail" />
+          <MarketplaceModelTable :models="paged" :group="group" :unit="unit" />
         </div>
         <MarketplacePagination v-model="page" :total-pages="totalPages" :total="filtered.length" class="mt-8" />
       </template>
     </section>
-
-    <LazyMarketplaceModelDialog v-if="detailOpen" v-model:open="detailOpen" :model="selected" :unit="unit" />
 
     <SiteCtaBand />
   </div>

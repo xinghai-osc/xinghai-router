@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { useClipboard } from '@vueuse/core'
-import { Check, Copy, Terminal } from 'lucide-vue-next'
-import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
+import { Check, Copy } from 'lucide-vue-next'
+import { TabsContent, TabsIndicator, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 
 const { t } = useI18n()
+const { settings } = useSiteSettings()
 const origin = ref('https://your-gateway.example.com')
 onMounted(() => { origin.value = window.location.origin })
+const baseUrl = computed(() => `${(settings.value.api_base_urls?.[0] || origin.value).replace(/\/+$/, '')}/api/v1`)
+const shellUrl = computed(() => baseUrl.value.replaceAll("'", '%27'))
 
-const props = defineProps<{ model?: string; protocol?: 'openai' | 'anthropic' }>()
-const active = ref(props.protocol === 'anthropic' ? 'anthropic' : 'curl')
+const props = defineProps<{ model?: string }>()
+const active = ref('curl')
 const modelLiteral = computed(() => JSON.stringify(props.model || t('site.previewFallbackModel')).replaceAll("'", '\\u0027'))
 const sampleId = useId()
 
@@ -16,7 +19,7 @@ const samples = computed(() => [
   {
     value: 'curl',
     label: t('site.codeCurl'),
-    code: `curl ${origin.value}/api/v1/chat/completions \\
+    code: `curl '${shellUrl.value}/chat/completions' \\
   -H "Authorization: Bearer $XINGHAI_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -31,7 +34,7 @@ const samples = computed(() => [
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="${origin.value}/api/v1",
+    base_url=${JSON.stringify(baseUrl.value)},
     api_key=os.environ["XINGHAI_API_KEY"],
 )
 
@@ -43,7 +46,7 @@ response = client.chat.completions.create(
   {
     value: 'anthropic',
     label: t('site.codeAnthropic'),
-    code: `curl ${origin.value}/api/v1/messages \\
+    code: `curl '${shellUrl.value}/messages' \\
   -H "x-api-key: $XINGHAI_API_KEY" \\
   -H "anthropic-version: 2023-06-01" \\
   -H "Content-Type: application/json" \\
@@ -56,38 +59,35 @@ response = client.chat.completions.create(
 ])
 
 const current = computed(() => samples.value.find(sample => sample.value === active.value) ?? samples.value[0]!)
-const { copy, copied } = useClipboard({ copiedDuring: 1600 })
+const { copy, copied, text } = useClipboard({ copiedDuring: 1600, legacy: true })
+const copiedCurrent = computed(() => copied.value && text.value === current.value.code)
 </script>
 
 <template>
-  <TabsRoot v-model="active" class="min-w-0 overflow-hidden rounded-control border border-line bg-sunken/50 text-left">
-    <div class="flex items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2">
-      <span class="inline-flex items-center gap-2 text-2xs font-medium text-muted">
-        <Terminal class="size-3.5 text-clay" aria-hidden="true" />
-        {{ t('site.codeTerminal') }}
-      </span>
+  <TabsRoot v-model="active" class="min-w-0 overflow-hidden rounded-card border border-line bg-surface text-left">
+    <div class="flex items-center justify-between gap-1 border-b border-line px-1 sm:px-3">
+      <TabsList class="relative flex min-w-0 overflow-x-auto" :aria-label="t('site.codeLanguage')">
+        <TabsIndicator aria-hidden="true" class="tab-indicator bottom-0 h-0.5 bg-clay" />
+        <TabsTrigger
+          v-for="sample in samples"
+          :id="`${sampleId}-${sample.value}-tab`"
+          :key="sample.value"
+          :value="sample.value"
+          :aria-controls="`${sampleId}-${sample.value}-panel`"
+          class="min-h-12 shrink-0 px-2 pb-0.5 text-xs font-medium text-muted transition-colors duration-150 ease-out hover:text-ink focus-visible:-outline-offset-4 data-[state=active]:text-clay sm:px-3"
+        >{{ sample.label }}</TabsTrigger>
+      </TabsList>
       <button
         type="button"
-        class="inline-flex min-h-11 items-center gap-2 rounded-control px-3 text-xs font-medium text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay"
-        :aria-label="copied ? t('common.copied') : t('site.codeCopy')"
+        class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-control px-3 text-xs font-medium text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink focus-visible:-outline-offset-2"
+        :aria-label="copiedCurrent ? t('common.copied') : t('site.codeCopy')"
         @click="copy(current.code)"
       >
-        <Check v-if="copied" class="size-3.5 text-success" aria-hidden="true" />
+        <Check v-if="copiedCurrent" class="animate-check size-3.5 text-success" aria-hidden="true" />
         <Copy v-else class="size-3.5" aria-hidden="true" />
-        <span aria-live="polite">{{ copied ? t('common.copied') : t('common.copy') }}</span>
+        <span class="sr-only sm:not-sr-only" aria-live="polite">{{ copiedCurrent ? t('common.copied') : t('common.copy') }}</span>
       </button>
     </div>
-
-    <TabsList class="flex gap-1 overflow-x-auto border-b border-line bg-surface px-2" :aria-label="t('site.codeLanguage')">
-      <TabsTrigger
-        v-for="sample in samples"
-        :id="`${sampleId}-${sample.value}-tab`"
-        :key="sample.value"
-        :value="sample.value"
-        :aria-controls="`${sampleId}-${sample.value}-panel`"
-        class="min-h-11 shrink-0 border-b-2 border-transparent px-3 py-3 text-xs font-medium text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-clay data-[state=active]:border-clay data-[state=active]:text-clay"
-      >{{ sample.label }}</TabsTrigger>
-    </TabsList>
 
     <TabsContent
       v-for="sample in samples"
@@ -95,9 +95,9 @@ const { copy, copied } = useClipboard({ copiedDuring: 1600 })
       :key="sample.value"
       :value="sample.value"
       :aria-labelledby="`${sampleId}-${sample.value}-tab`"
-      class="min-w-0"
+      class="min-w-0 motion-safe:data-[state=active]:animate-fade"
     >
-      <pre tabindex="0" :aria-label="t('site.codeTerminal')" class="min-h-[19rem] overflow-x-auto py-5 pr-5 font-mono text-xs leading-[1.85] text-ink focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-clay"><code><span v-for="(line, index) in sample.code.split('\n')" :key="index" class="block min-h-[1.85em]"><span class="inline-block w-10 select-none pr-3 text-right text-faint" aria-hidden="true">{{ index + 1 }}</span>{{ line }}</span></code></pre>
+      <pre tabindex="0" :aria-label="t('site.codeTerminal')" class="overflow-x-auto p-card font-mono text-xs leading-6 text-ink focus-visible:-outline-offset-4 sm:text-[13px]"><code><slot name="code" :code="sample.code">{{ sample.code }}</slot></code></pre>
     </TabsContent>
   </TabsRoot>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
+import { TabsIndicator, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 
 export interface TabItem { value: string; label: string; count?: number }
 
@@ -11,16 +11,17 @@ defineProps<{ items: TabItem[]; disabled?: boolean; stretch?: boolean }>()
 <template>
   <TabsRoot v-model="model" class="min-w-0 max-w-full">
     <TabsList
-      class="ui-tabs-list flex max-w-full items-stretch gap-1 overflow-x-auto overscroll-x-contain rounded-control border border-line bg-sunken/55 p-1"
+      class="ui-tabs-list relative flex max-w-full items-stretch gap-1 overflow-x-auto overscroll-x-contain rounded-control border border-line bg-sunken/55 p-1"
       :class="stretch ? 'w-full' : 'w-fit'"
     >
+      <TabsIndicator aria-hidden="true" class="tab-indicator inset-y-1 rounded-[max(4px,calc(var(--radius-control-token)-4px))] border border-line bg-surface" />
       <TabsTrigger
         v-for="item in items"
         :key="item.value"
         :value="item.value"
         :disabled="disabled"
         :class="stretch && 'flex-1'"
-        class="flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-[max(4px,calc(var(--radius-control-token)-4px))] border border-transparent px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted transition-colors duration-150 ease-out hover:text-ink focus-visible:-outline-offset-2 disabled:cursor-not-allowed data-[state=active]:border-line data-[state=active]:bg-surface data-[state=active]:text-clay"
+        class="relative flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-[max(4px,calc(var(--radius-control-token)-4px))] border border-transparent px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted transition-colors duration-150 ease-out hover:text-ink focus-visible:-outline-offset-2 disabled:cursor-not-allowed data-[state=active]:text-clay"
       >
         {{ item.label }}
         <span

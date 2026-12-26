@@ -32,6 +32,7 @@ watch(desktop, (value) => { if (value) open.value = false })
           v-for="link in publicLinks"
           :key="link.to"
           :to="link.to"
+          :class="link.to === '/models' && route.path.startsWith('/models/') && 'bg-clay-soft text-clay!'"
           class="inline-flex min-h-10 items-center rounded-control px-2.5 text-sm font-medium whitespace-nowrap text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink aria-[current=page]:bg-clay-soft aria-[current=page]:text-clay xl:px-3"
         >{{ t(link.key) }}</NuxtLink>
       </nav>
@@ -67,6 +68,7 @@ watch(desktop, (value) => { if (value) open.value = false })
           v-for="link in publicLinks"
           :key="link.to"
           :to="link.to"
+          :class="link.to === '/models' && route.path.startsWith('/models/') && 'bg-clay-soft text-clay!'"
           class="flex min-h-12 items-center gap-3 rounded-control px-3 text-sm font-medium text-ink transition-colors duration-150 ease-out hover:bg-sunken aria-[current=page]:bg-clay-soft aria-[current=page]:text-clay"
           @click="open = false"
         >

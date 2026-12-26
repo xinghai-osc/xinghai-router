@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUpRight, FileText, ShieldCheck } from 'lucide-vue-next'
+import { ArrowUpRight, FileText } from 'lucide-vue-next'
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 
 const { t } = useI18n()
@@ -21,8 +21,7 @@ const declined = ref(false)
         @interact-outside.prevent
       >
         <div class="flex min-w-0 items-center gap-2 border-b border-line pb-4 text-base font-semibold">
-          <img v-if="settings.icon_url" :src="settings.icon_url" alt="" class="size-7 rounded-control object-cover">
-          <ShieldCheck v-else class="size-6 shrink-0 text-clay" aria-hidden="true" />
+          <SiteBrandMark :icon-url="settings.icon_url" class="size-7" />
           <span class="truncate">{{ settings.name }}</span>
           <SiteLocaleToggle class="ml-auto" />
         </div>

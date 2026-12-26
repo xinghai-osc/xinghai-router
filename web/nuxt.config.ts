@@ -28,7 +28,7 @@ export default defineNuxtConfig({
   experimental: { payloadExtraction: false },
   app: {
     buildAssetsDir: '/_nuxt/v2/',
-    pageTransition: { name: 'page' },
+    pageTransition: { name: 'page', mode: 'out-in' },
     head: {
       link: [],
     },

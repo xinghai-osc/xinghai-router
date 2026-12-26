@@ -1,4 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#0c1721"/>
-  <path transform="translate(2 2)" d="M1 22 6 7h5L6 22zm8 4L17 2h5l-8 24zm10-6 3.5-10H28l-3.5 10z" fill="#74e3d4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="sunrise" gradientUnits="userSpaceOnUse" x1="11" y1="39" x2="44" y2="2">
+      <stop stop-color="rgb(255,174,8)"/>
+      <stop offset=".56" stop-color="rgb(255,204,19)"/>
+      <stop offset="1" stop-color="rgb(255,229,82)"/>
+    </linearGradient>
+    <linearGradient id="mint" gradientUnits="userSpaceOnUse" x1="6" y1="50" x2="58" y2="28">
+      <stop stop-color="rgb(32,149,250)"/>
+      <stop offset=".45" stop-color="rgb(8,200,213)"/>
+      <stop offset="1" stop-color="rgb(82,239,185)"/>
+    </linearGradient>
+    <linearGradient id="ocean" gradientUnits="userSpaceOnUse" x1="26" y1="63" x2="40" y2="34">
+      <stop stop-color="rgb(35,88,226)"/>
+      <stop offset=".54" stop-color="rgb(26,138,249)"/>
+      <stop offset="1" stop-color="rgb(19,190,243)"/>
+    </linearGradient>
+    <clipPath id="horizon"><circle cx="32" cy="32" r="31"/></clipPath>
+  </defs>
+  <g clip-path="url(#horizon)">
+    <path fill="url(#sunrise)" d="M0 0H64V64H0Z"/>
+    <path fill="white" d="M24.8 6.9Q25.5 4.6 26.2 6.9C28.2 14.5 30.8 16.8 39 18.9Q41.6 19.6 39 20.3C30.8 22.4 28.2 24.7 26.2 32.3Q25.5 34.8 24.8 32.3C22.8 24.7 20.2 22.4 12 20.3Q9.4 19.6 12 18.9C20.2 16.8 22.8 14.5 24.8 6.9Z"/>
+    <path fill="white" d="M0 33.6C13 41.8 25.8 39 38.1 30.3C47.2 23.9 55.4 21.6 64 23.7V64H0Z"/>
+    <path fill="url(#mint)" d="M0 39.6C13 47.2 26.6 44.8 39.6 35.4C48.3 29.1 56.5 26 64 28.6V64H0Z"/>
+    <path fill="url(#ocean)" d="M0 39.6C10 48.2 20.4 51.5 31.5 50.2C46.7 48.4 50.8 34.2 64 34.5V64H0Z"/>
+  </g>
 </svg>

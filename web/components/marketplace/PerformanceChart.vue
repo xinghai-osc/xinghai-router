@@ -12,6 +12,7 @@ const activeIndex = ref(0)
 const chart = ref<SVGSVGElement | null>(null)
 const { width: chartWidth } = useElementSize(chart)
 const groupInputId = useId()
+const fillId = useId()
 
 type Metric = 'avg_latency_ms' | 'avg_first_token_ms' | 'tps' | 'success_rate'
 const metrics = computed(() => [
@@ -60,17 +61,20 @@ const nodes = computed(() => points.value.map((point, index) => {
     y: value == null ? null : TOP + plotHeight * (1 - value / peak.value),
   }
 }))
-const path = computed(() => {
-  let connected = false
-  return nodes.value.map((node) => {
-    if (node.y == null) {
-      connected = false
-      return ''
-    }
-    const command = connected ? 'L' : 'M'
-    connected = true
-    return `${command}${node.x},${node.y}`
-  }).join(' ')
+const paths = computed(() => {
+  let line = ''
+  let area = ''
+  let startX = 0
+  nodes.value.forEach((node, i, series) => {
+    if (node.y == null) return
+    const start = series[i - 1]?.y == null
+    if (start) startX = node.x
+    const step = `${start ? 'M' : 'L'}${node.x},${node.y}`
+    line += step
+    area += step
+    if (series[i + 1]?.y == null) area += `V${HEIGHT - BOTTOM}H${startX}Z`
+  })
+  return { line, area }
 })
 const hasValues = computed(() => nodes.value.some(node => node.value != null))
 const active = computed(() => nodes.value[activeIndex.value])
@@ -109,19 +113,17 @@ function stepPoint(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section class="min-w-0 space-y-4 rounded-control border border-line bg-surface p-3.5 sm:p-4" :aria-label="t('site.sqPerfCurveTitle')">
-    <div class="flex flex-wrap items-end justify-between gap-3">
+  <section class="min-w-0 space-y-4 rounded-card border border-line bg-surface p-card" :aria-label="t('site.sqPerfCurveTitle')">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h4 class="text-sm font-medium text-ink">{{ t('site.sqPerfCurveTitle') }}</h4>
-        <p class="mt-1 text-2xs text-faint">{{ t('site.sqPerfCurveCaption', { minutes: performance.bucket_minutes, zone: timeZone }) }}</p>
+        <h3 class="text-sm font-semibold text-ink">{{ t('site.sqPerfCurveTitle') }}</h3>
+        <p class="mt-1 text-2xs text-muted">{{ t('site.sqPerfCurveCaption', { minutes: performance.bucket_minutes, zone: timeZone }) }}</p>
       </div>
-      <div class="w-full sm:w-44">
-        <label :for="groupInputId" class="mb-1 block text-2xs text-muted">{{ t('site.sqColGroup') }}</label>
-        <UiSelect :id="groupInputId" v-model="group" :options="groupOptions" />
+      <div class="min-w-28 flex-1 sm:max-w-44">
+        <label :for="groupInputId" class="sr-only">{{ t('site.sqColGroup') }}</label>
+        <UiSelect :id="groupInputId" v-model="group" :options="groupOptions" size="sm" />
       </div>
     </div>
-
-    <MarketplaceAvailabilityHistory v-model:index="activeIndex" :points="points" :bucket-minutes="performance.bucket_minutes" />
 
     <UiTabs v-model="metric" :items="metrics" />
 
@@ -165,15 +167,23 @@ function stepPoint(event: KeyboardEvent) {
             @pointermove="inspectPoint"
             @pointerdown="inspectPoint"
           >
+            <defs>
+              <linearGradient :id="fillId" gradientUnits="userSpaceOnUse" x1="0" :y1="TOP" x2="0" :y2="HEIGHT - BOTTOM">
+                <stop stop-color="var(--clay)" stop-opacity="0.2" />
+                <stop offset="1" stop-color="var(--clay)" stop-opacity="0.015" />
+              </linearGradient>
+            </defs>
             <g v-for="tick in ticks" :key="tick.y">
               <line :x1="LEFT" :x2="WIDTH - RIGHT" :y1="tick.y" :y2="tick.y" stroke="var(--line)" stroke-dasharray="3 5" />
               <text :x="LEFT - 9" :y="tick.y + 4" text-anchor="end" fill="var(--faint)" font-size="11" class="numeric">{{ tick.label }}</text>
             </g>
-            <path :d="path" fill="none" stroke="var(--clay)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+            <path :d="paths.area" :fill="`url(#${fillId})`" />
+            <path :d="paths.line" fill="none" stroke="var(--clay)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+            <line v-if="active" :x1="active.x" :x2="active.x" :y1="TOP" :y2="HEIGHT - BOTTOM" stroke="var(--muted)" stroke-dasharray="3 4" opacity="0.5" />
+            <circle v-if="active?.y != null" :cx="active.x" :cy="active.y" r="9" fill="var(--clay)" opacity="0.18" />
             <template v-for="(node, index) in nodes" :key="node.point.timestamp">
               <circle v-if="node.y != null" :cx="node.x" :cy="node.y" :r="index === activeIndex ? 4 : 2.5" fill="var(--clay)" stroke="var(--surface)" stroke-width="1.5" />
             </template>
-            <line v-if="active" :x1="active.x" :x2="active.x" :y1="TOP" :y2="HEIGHT - BOTTOM" stroke="var(--muted)" stroke-dasharray="3 4" opacity="0.5" />
             <text v-if="!hasValues" :x="LEFT + plotWidth / 2" :y="TOP + plotHeight / 2" text-anchor="middle" fill="var(--muted)" font-size="12">{{ t('site.sqPerfNoObservations') }}</text>
             <text
               v-for="(node, index) in axisNodes"
@@ -189,6 +199,7 @@ function stepPoint(event: KeyboardEvent) {
         </div>
         <figcaption class="mt-1 text-2xs leading-relaxed text-faint">{{ t('site.sqPerfCurveHint') }}</figcaption>
       </figure>
+      <MarketplaceAvailabilityHistory v-model:index="activeIndex" :points="points" :bucket-minutes="performance.bucket_minutes" />
       <p class="text-2xs text-faint">{{ t('site.sqPerfUpdatedAt', { time: formatDateTime(performance.updated_at) }) }}</p>
     </template>
   </section>

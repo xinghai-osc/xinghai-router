@@ -17,7 +17,7 @@ defineProps<{ disabled?: boolean; id?: string; label?: string; ariaLabel?: strin
       class="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border border-line-strong bg-surface transition-colors duration-150 ease-out enabled:hover:border-clay focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay data-[state=checked]:border-clay data-[state=checked]:bg-clay"
     >
       <CheckboxIndicator class="flex text-clay-ink">
-        <Check class="size-3" stroke-width="3" />
+        <Check class="animate-check size-3" stroke-width="3" />
       </CheckboxIndicator>
     </CheckboxRoot>
     <span v-if="label || $slots.default" class="text-sm text-ink select-none">

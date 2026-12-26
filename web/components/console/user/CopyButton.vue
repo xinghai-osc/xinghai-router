@@ -57,7 +57,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 
 <template>
   <UiButton :variant="variant" :size="size" :aria-label="caption" @click="handleCopy">
-    <component :is="copied ? Check : Copy" class="size-3.5" />
+    <component :is="copied ? Check : Copy" class="size-3.5" :class="copied && 'animate-check'" />
     <span v-if="size !== 'icon'">{{ copied ? t('common.copied') : caption }}</span>
   </UiButton>
 </template>

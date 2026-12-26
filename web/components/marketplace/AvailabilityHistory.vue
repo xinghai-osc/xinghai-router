@@ -41,10 +41,10 @@ const summary = computed(() => {
 <template>
   <section v-if="points.length" class="space-y-3 border-y border-line py-4" :aria-label="t('site.sqAvailabilityTitle')">
     <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h5 class="text-[13px] font-medium text-ink">{{ t('site.sqAvailabilityTitle') }}</h5>
+      <h4 class="text-sm font-semibold text-ink">{{ t('site.sqAvailabilityTitle') }}</h4>
       <p class="text-2xs text-muted">{{ t('site.sqAvailabilityOverall') }} <span class="numeric font-medium text-ink">{{ summary }}</span></p>
     </div>
-    <p class="text-2xs leading-relaxed text-faint">{{ t('site.sqAvailabilityHint') }}</p>
+    <p class="text-xs leading-relaxed text-muted">{{ t('site.sqAvailabilityHint') }}</p>
     <div class="flex gap-1" :aria-label="t('site.sqAvailabilityTitle')" role="group">
       <button
         v-for="record in records"
@@ -53,7 +53,7 @@ const summary = computed(() => {
         :aria-label="record.label"
         :aria-pressed="index === record.position"
         :title="record.label"
-        class="h-8 min-w-0 flex-1 rounded-sm border border-transparent transition-opacity duration-150 hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay"
+        class="h-8 min-w-0 flex-1 rounded-sm border border-transparent transition-opacity duration-150 ease-out hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay"
         :class="[record.state.color, index === record.position && 'outline-2 outline-offset-2 outline-ink']"
         @click="index = record.position"
       />

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { DEFAULT_THEME_MODE, DEFAULT_THEME_PRESET, NO_FLASH_THEME } from '~/composables/useTheme'
 import { clearLegacySession, setReauthenticationHandler } from '~/src/api'
+import { BRAND_ICON_URL } from '~/src/frontend-version'
 
 const { settings, loadSiteSettings } = useSiteSettings()
 const { locale, t } = useI18n()
@@ -35,7 +36,7 @@ useServerHead({
 
 useHead({
   htmlAttrs: { lang: computed(() => locale.value === 'en' ? 'en' : locale.value === 'zh-Hant' ? 'zh-TW' : 'zh-CN') },
-  link: [{ rel: 'icon', type: 'image/svg+xml', href: computed(() => settings.value.icon_url || '/_nuxt/v2/site/favicon.svg') }],
+  link: [{ rel: 'icon', type: 'image/svg+xml', href: computed(() => settings.value.icon_url || BRAND_ICON_URL) }],
   meta: [{ name: 'color-scheme', content: 'light dark' }],
 })
 

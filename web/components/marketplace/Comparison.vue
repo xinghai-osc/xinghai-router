@@ -2,7 +2,7 @@
 import { formatNumber } from '~/src/format'
 import {
   effectivePrice, formatContextWindow, formatLatency, formatSquarePrice, formatSuccessRate,
-  getDisplayGroup, modelPerformance, squareModelKey, type PriceKind, type SquareModel, type TokenUnit,
+  getDisplayGroup, modelDetailRoute, modelPerformance, squareModelKey, type PriceKind, type SquareModel, type TokenUnit,
 } from '~/src/marketplace'
 
 const props = defineProps<{ models: SquareModel[]; group: string; unit: TokenUnit }>()
@@ -37,7 +37,7 @@ const columns = computed(() => props.models.map((model) => {
       <tr>
         <th scope="col">{{ t('site.sqColModel') }}</th>
         <th v-for="column in columns" :key="squareModelKey(column.model)" scope="col">
-          <span class="block min-w-28 max-w-48 font-mono whitespace-normal text-ink [overflow-wrap:anywhere]">{{ column.model.model }}</span>
+          <NuxtLink :to="modelDetailRoute(column.model, unit, group)" class="block min-w-28 max-w-48 font-mono whitespace-normal text-ink wrap-anywhere hover:text-clay">{{ column.model.model }}</NuxtLink>
         </th>
       </tr>
     </thead>

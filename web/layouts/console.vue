@@ -69,7 +69,7 @@ watchEffect(() => {
     <DialogRoot v-model:open="navOpen">
       <DialogPortal>
         <DialogOverlay class="animate-fade fixed inset-0 z-50 bg-[var(--overlay)]" />
-        <DialogContent id="console-mobile-nav" class="fixed inset-y-0 left-0 z-50 w-80 max-w-[calc(100vw-1rem)] overflow-hidden border-r border-line bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop focus:outline-none" :aria-describedby="undefined">
+        <DialogContent id="console-mobile-nav" class="animate-slide-in fixed inset-y-0 left-0 z-50 w-80 max-w-[calc(100vw-1rem)] overflow-hidden border-r border-line bg-surface pb-[env(safe-area-inset-bottom)] shadow-pop [--slide-offset:-100%] focus:outline-none" :aria-describedby="undefined">
           <DialogTitle class="sr-only">{{ t('common.menu') }}</DialogTitle>
           <DialogClose class="absolute top-2 right-3 z-10 flex size-10 items-center justify-center rounded-control bg-surface text-muted transition-colors duration-150 ease-out hover:bg-sunken hover:text-ink" :aria-label="t('common.close')">
             <X class="size-4" aria-hidden="true" />

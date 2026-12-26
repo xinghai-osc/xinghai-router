@@ -138,7 +138,7 @@ function signupTo(product: SubscriptionProduct): string {
     <UiButton to="/auth?mode=register" size="sm">{{ t('site.planEmptyCta') }}</UiButton>
   </UiEmptyState>
 
-  <div v-else class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+  <div v-else class="stagger-in grid gap-4 md:grid-cols-2 lg:grid-cols-3">
     <article
       v-for="(product, index) in sorted"
       :key="product.id"
@@ -193,7 +193,7 @@ function signupTo(product: SubscriptionProduct): string {
       </div>
 
       <p class="flex items-baseline gap-1">
-        <span class="display text-4xl text-ink">{{ priceText(currentPrice(product)) }}</span>
+        <span :key="currentPrice(product)?.id" class="display text-4xl text-ink motion-safe:animate-fade">{{ priceText(currentPrice(product)) }}</span>
         <span v-if="currentPrice(product)" class="text-[13px] text-muted">
           {{ t('site.planPerPeriod', { period: periodText(product) }) }}
         </span>

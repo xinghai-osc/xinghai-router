@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { effectivePrice, formatRatio, formatSquarePrice, getDisplayGroup, squareModelKey, type SquareModel, type TokenUnit } from '~/src/marketplace'
+import { effectivePrice, formatContextWindow, formatRatio, formatSquarePrice, getDisplayGroup, modelDetailRoute, squareModelKey, type SquareModel, type TokenUnit } from '~/src/marketplace'
 
 const props = defineProps<{ models: SquareModel[]; group: string; unit: TokenUnit; compareMode?: boolean; comparedKeys?: string[] }>()
 
-const emit = defineEmits<{ select: [model: SquareModel]; toggleCompare: [model: SquareModel] }>()
+const emit = defineEmits<{ toggleCompare: [model: SquareModel] }>()
 
 const { t } = useI18n()
 
@@ -26,7 +26,7 @@ const rows = computed(() => props.models.map((model) => {
       <tr>
         <th v-if="compareMode" class="w-12">{{ t('site.sqCompare') }}</th>
         <th>{{ t('site.sqColModel') }}</th>
-        <th>{{ t('site.sqColVendor') }}</th>
+        <th class="num">{{ t('site.sqCardContext') }}</th>
         <th>{{ t('site.sqColGroup') }}</th>
         <th class="num">{{ t('site.sqColInput') }}</th>
         <th class="num">{{ t('site.sqColOutput') }}</th>
@@ -34,8 +34,8 @@ const rows = computed(() => props.models.map((model) => {
       </tr>
     </thead>
     <tbody>
-      <tr v-for="row in rows" :key="squareModelKey(row.model)">
-        <td v-if="compareMode">
+      <tr v-for="row in rows" :key="squareModelKey(row.model)" class="relative isolate">
+        <td v-if="compareMode" class="relative z-10">
           <UiCheckbox
             class="min-h-9 [&>span]:sr-only"
             :label="t('site.sqCompareModel', { model: row.model.model })"
@@ -44,28 +44,28 @@ const rows = computed(() => props.models.map((model) => {
           />
         </td>
         <td>
-          <button
-            type="button"
-            class="min-h-9 rounded text-left font-mono whitespace-nowrap text-[13px] text-ink transition-colors duration-150 hover:text-clay focus-visible:outline-2 focus-visible:outline-clay"
+          <NuxtLink
+            :to="modelDetailRoute(row.model, unit, group)"
+            class="inline-flex min-h-11 min-w-44 max-w-80 items-center gap-3 rounded text-sm font-medium text-ink wrap-anywhere transition-colors duration-150 ease-out after:absolute after:inset-0 after:z-1 hover:text-clay"
             :aria-label="t('site.sqOpenDetail', { model: row.model.model })"
-            @click="emit('select', row.model)"
-          >{{ row.model.model }}</button>
+          >
+            <MarketplaceModelMark :model="row.model" size="sm" />
+            <span class="min-w-0 leading-5">
+              {{ row.model.model }}
+              <span class="mt-0.5 block truncate text-xs font-normal text-muted">{{ row.model.vendor_name }}</span>
+            </span>
+          </NuxtLink>
         </td>
-        <td>
-          <span class="flex items-center gap-2">
-            <SiteVendorMark :name="row.model.vendor_name" :slug="row.model.vendor_slug" size="sm" />
-            <span class="truncate text-[13px] text-muted">{{ row.model.vendor_name }}</span>
-          </span>
-        </td>
+        <td class="num numeric text-[13px] text-muted">{{ formatContextWindow(row.model.context_window) }}</td>
         <td>
           <span class="flex items-center gap-2">
             <span class="truncate text-[13px] text-muted">{{ row.groupName }}</span>
             <UiBadge v-if="row.ratio" tone="outline" class="numeric">{{ row.ratio }}</UiBadge>
           </span>
         </td>
-        <td class="num">{{ row.input }}</td>
-        <td class="num">{{ row.output }}</td>
-        <td class="num text-muted">{{ row.cache }}</td>
+        <td class="num numeric text-[13px]">{{ row.input }}</td>
+        <td class="num numeric text-[13px]">{{ row.output }}</td>
+        <td class="num numeric text-[13px] text-muted">{{ row.cache }}</td>
       </tr>
     </tbody>
   </UiTable>

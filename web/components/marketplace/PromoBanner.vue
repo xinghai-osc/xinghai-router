@@ -1,81 +1,57 @@
 <script setup lang="ts">
 import { ArrowRight, Sparkles } from 'lucide-vue-next'
-import type { SquareModel } from '~/src/marketplace'
+import { modelDetailRoute, type SquareModel, type TokenUnit } from '~/src/marketplace'
 
 const props = defineProps<{
-  model?: SquareModel
-  copy?: { badge?: string; title?: string; body?: string; cta?: string }
+  model: SquareModel
+  unit: TokenUnit
+  copy: { badge: string; title: string; body: string; cta: string }
 }>()
-const emit = defineEmits<{ select: [model: SquareModel] }>()
 const { t } = useI18n()
-
-const copy = computed(() => ({
-  badge: props.copy?.badge || t('site.sqPromoBadge'),
-  title: props.copy?.title || t('site.sqPromoTitle'),
-  body: props.copy?.body || t('site.sqPromoFallbackBody'),
-  cta: props.copy?.cta || t('site.sqPromoCta'),
-}))
+const customTitle = computed(() => props.copy.title !== t('site.sqPromoTitle'))
+const body = computed(() => props.copy.body === t('site.sqPromoFallbackBody') && props.model.description
+  ? props.model.description : interpolate(props.copy.body))
 
 function interpolate(value: string) {
-  return value.replace(/\{model\}/g, props.model?.model ?? '')
-}
-
-function openModel() {
-  if (props.model) emit('select', props.model)
-}
-
-function isInternalControl(target: EventTarget | null) {
-  return target instanceof Element && Boolean(target.closest('button, a, input, select, textarea, [role="link"]'))
-}
-
-function onCardClick(event: MouseEvent) {
-  if (!isInternalControl(event.target)) openModel()
-}
-
-function onCardKeydown(event: KeyboardEvent) {
-  if (isInternalControl(event.target)) return
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  openModel()
+  return value.replaceAll('{model}', () => props.model.model)
 }
 </script>
 
 <template>
-  <article
-    role="button"
-    tabindex="0"
-    class="relative isolate flex min-h-64 flex-col justify-between overflow-hidden rounded-card border border-clay/30 bg-clay-soft p-5 text-left sm:p-6 2xl:col-span-2 2xl:min-h-[350px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-clay/30"
-    :aria-label="t('site.sqOpenDetail', { model: model?.model ?? t('site.sqPromoTitle') })"
-    @click="onCardClick"
-    @keydown="onCardKeydown"
+  <NuxtLink
+    :to="modelDetailRoute(model, unit)"
+    class="group relative isolate block overflow-hidden rounded-card border border-line bg-surface p-card transition-colors duration-150 ease-out hover:border-clay/60 md:px-8 md:py-6"
   >
-    <div class="pointer-events-none absolute -top-20 -right-16 -z-10 size-56 rounded-full border-[22px] border-clay/15" aria-hidden="true" />
-    <div class="pointer-events-none absolute -right-8 bottom-8 -z-10 size-28 rounded-full bg-clay/10" aria-hidden="true" />
-
-    <div>
-      <UiBadge tone="clay" class="gap-1">
-        <Sparkles class="size-3" />
-        {{ copy.badge }}
-      </UiBadge>
-      <h3 class="mt-5 max-w-xs text-xl font-semibold tracking-tight text-ink sm:text-2xl">
-        {{ interpolate(copy.title) }}
-      </h3>
-      <p v-if="model" class="mt-2 truncate font-mono text-[12px] text-clay">
-        {{ model.model }}
-      </p>
-      <p class="mt-2 max-w-sm text-[13px] leading-relaxed text-muted">
-        {{ interpolate(copy.body) }}
-      </p>
+    <div class="landscape pointer-events-none absolute inset-y-0 right-0 -z-10 w-[72%] origin-right transition-transform duration-150 ease-out motion-safe:group-hover:scale-[1.015]" aria-hidden="true" />
+    <div class="max-w-[72%] sm:max-w-[55%] lg:max-w-[50%]">
+      <div class="flex items-center gap-2.5 text-xs font-medium">
+        <span class="inline-flex max-w-[65%] shrink-0 items-center gap-1.5 text-clay">
+          <Sparkles class="size-3.5 shrink-0" aria-hidden="true" />
+          <span class="truncate">{{ interpolate(copy.badge) }}</span>
+        </span>
+        <span class="truncate border-l border-line-strong pl-2.5 text-muted">{{ customTitle && !copy.title.includes('{model}') ? model.model : model.vendor_name }}</span>
+      </div>
+      <h2 class="mt-2 line-clamp-2 text-[22px] leading-tight font-semibold tracking-tight text-ink sm:text-3xl">{{ customTitle ? interpolate(copy.title) : model.model }}</h2>
+      <p class="mt-1 line-clamp-2 text-[13px] leading-5 text-muted wrap-anywhere sm:text-sm">{{ body }}</p>
+      <span class="mt-3 inline-flex items-center gap-2 text-[13px] font-semibold text-ink wrap-anywhere sm:mt-4 sm:rounded-control sm:bg-ink sm:px-3.5 sm:py-1.5 sm:text-paper">
+        {{ interpolate(copy.cta) }}<ArrowRight class="size-4 transition-transform duration-150 ease-out group-hover:translate-x-1 motion-reduce:transform-none" aria-hidden="true" />
+      </span>
     </div>
-
-    <button
-      type="button"
-      class="mt-6 inline-flex w-fit items-center gap-1.5 rounded-control bg-clay px-3.5 py-2 text-[13px] font-medium text-clay-ink transition-colors duration-150 hover:bg-clay-hover disabled:pointer-events-none disabled:opacity-45"
-      :disabled="!model"
-      @click.stop="openModel"
-    >
-      {{ copy.cta }}
-      <ArrowRight class="size-3.5" />
-    </button>
-  </article>
+  </NuxtLink>
 </template>
+
+<style scoped>
+.landscape {
+  background: url('~/assets/images/sea-dawn.webp') 66% 54% / cover no-repeat;
+  mask-image: linear-gradient(to right, transparent, currentColor 55%);
+}
+html[data-theme='dark'] .landscape {
+  background-image: url('~/assets/images/sea-dusk.webp');
+}
+@media (max-width: 40rem) {
+  .landscape {
+    background-position: 42% center;
+    mask-image: linear-gradient(to right, transparent 30%, currentColor 92%);
+  }
+}
+</style>

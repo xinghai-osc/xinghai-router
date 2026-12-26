@@ -22,6 +22,21 @@ export interface SquareModel extends CatalogModel {
 export type Modality = 'text' | 'image' | 'audio' | 'video' | 'file'
 export type ContextBucket = '64k' | '128k' | '256k' | '1m' | '1m-plus'
 
+export const modalityKeys: Record<Modality, string> = {
+  text: 'site.sqModeText', image: 'site.sqModeImage', audio: 'site.sqModeAudio', video: 'site.sqModeVideo', file: 'site.sqModeFile',
+}
+
+export function modelDetailSlug(model: SquareModel) {
+  return /^[\p{L}\p{N}_-][\p{L}\p{N}_./:@+-]*$/u.test(model.model) ? model.model : `~${model.id}`
+}
+
+export function modelDetailRoute(model: SquareModel, unit: TokenUnit, group = FILTER_ALL) {
+  return {
+    path: `/models/${encodeURIComponent(model.vendor_slug)}/${encodeURIComponent(modelDetailSlug(model))}`,
+    query: { unit: unit === 'K' ? unit : undefined, group: group === FILTER_ALL ? undefined : group },
+  }
+}
+
 export function normalizeCatalogValue(value: string): string {
   return value.normalize('NFKC').trim().toLowerCase()
 }

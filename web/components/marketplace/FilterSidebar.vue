@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
-import { ChevronDown, RotateCcw, SlidersHorizontal } from 'lucide-vue-next'
-import { FILTER_ALL, type ContextBucket, type Modality } from '~/src/marketplace'
+import { ChevronDown, X } from 'lucide-vue-next'
+import { FILTER_ALL, modalityKeys, type ContextBucket, type Modality } from '~/src/marketplace'
 import type { CatalogGroup } from '~/src/api'
 
 const props = defineProps<{
@@ -18,13 +17,8 @@ const outputModalities = defineModel<Modality[]>('outputModalities', { required:
 const contextBuckets = defineModel<ContextBucket[]>('contextBuckets', { required: true })
 const open = defineModel<boolean>('open', { default: false })
 const { t } = useI18n()
-const desktop = useMediaQuery('(min-width: 1024px)')
-const [DefineFilters, FilterFields] = createReusableTemplate()
 const id = useId()
 const collapsed = reactive(new Set<string>())
-const modeKeys: Record<Modality, string> = {
-  text: 'site.sqModeText', image: 'site.sqModeImage', audio: 'site.sqModeAudio', video: 'site.sqModeVideo', file: 'site.sqModeFile',
-}
 const contextKeys: Record<ContextBucket, string> = {
   '64k': 'site.sqContext64', '128k': 'site.sqContext128', '256k': 'site.sqContext256', '1m': 'site.sqContext1m', '1m-plus': 'site.sqContext1mPlus',
 }
@@ -49,11 +43,21 @@ function options<T extends string>(keys: Record<T, string>, selection: Ref<T[]>)
 }
 
 const sections = computed(() => [
-  { id: 'input', title: t('site.sqFilterInputModes'), available: props.metadataAvailability.input, options: options(modeKeys, inputModalities) },
-  { id: 'output', title: t('site.sqFilterOutputModes'), available: props.metadataAvailability.output, options: options(modeKeys, outputModalities) },
+  { id: 'input', title: t('site.sqFilterInputModes'), available: props.metadataAvailability.input, options: options(modalityKeys, inputModalities) },
+  { id: 'output', title: t('site.sqFilterOutputModes'), available: props.metadataAvailability.output, options: options(modalityKeys, outputModalities) },
   { id: 'context', title: t('site.sqFilterContext'), available: props.metadataAvailability.context, options: options(contextKeys, contextBuckets) },
 ])
-const hasFilters = computed(() => vendor.value !== FILTER_ALL || group.value !== FILTER_ALL || inputModalities.value.length || outputModalities.value.length || contextBuckets.value.length)
+const activeFilters = computed(() => {
+  const active = sections.value.flatMap(section => section.options.filter(option => option.checked).map(option => ({
+    label: `${section.title} · ${option.label}`,
+    clear: () => option.update(false),
+  })))
+  if (group.value !== FILTER_ALL) {
+    const name = groupOptions.value.find(option => option.value === group.value)?.label ?? group.value
+    active.unshift({ label: `${t('site.sqGroupLabel')} · ${name}`, clear: () => { group.value = FILTER_ALL } })
+  }
+  return active
+})
 
 function reset() {
   vendor.value = FILTER_ALL
@@ -62,12 +66,22 @@ function reset() {
   outputModalities.value = []
   contextBuckets.value = []
 }
-
-watch(desktop, () => { open.value = false })
 </script>
 
 <template>
-  <DefineFilters>
+  <div v-if="activeFilters.length" class="mt-4 flex flex-wrap gap-2">
+    <button
+      v-for="filter in activeFilters"
+      :key="filter.label"
+      type="button"
+      class="inline-flex min-h-8 max-w-full items-center gap-2 rounded-control bg-clay-soft px-3 text-xs text-clay hover:text-ink"
+      :aria-label="t('site.sqRemoveFilter', { filter: filter.label })"
+      @click="filter.clear"
+    >
+      <span class="truncate">{{ filter.label }}</span><X class="size-3.5 shrink-0" aria-hidden="true" />
+    </button>
+  </div>
+  <UiSlidePanel v-model:open="open" :title="t('site.sqFilterTitle')" size="sm">
     <div class="space-y-4 pb-4">
       <UiField :label="t('site.sqVendorLabel')"><UiSelect v-model="vendor" :options="vendorOptions" /></UiField>
       <UiField :label="t('site.sqGroupLabel')"><UiSelect v-model="group" :options="groupOptions" /></UiField>
@@ -84,7 +98,7 @@ watch(desktop, () => { open.value = false })
         <ChevronDown class="size-4 text-faint transition-transform duration-150 ease-out" :class="!collapsed.has(section.id) && 'rotate-180'" aria-hidden="true" />
       </button>
       <div v-show="!collapsed.has(section.id)" :id="`${id}-${section.id}`" class="pb-3">
-        <div v-if="section.available" class="grid grid-cols-2 gap-x-2" :class="section.id === 'context' && 'lg:grid-cols-1'">
+        <div v-if="section.available" class="grid grid-cols-2 gap-x-2">
           <UiCheckbox
             v-for="option in section.options"
             :key="option.value"
@@ -97,23 +111,8 @@ watch(desktop, () => { open.value = false })
         <p v-else class="text-xs leading-5 text-faint">{{ t('site.sqFilterUnavailable') }}</p>
       </div>
     </section>
-  </DefineFilters>
-
-  <aside v-if="desktop" class="sticky top-24 max-h-[calc(100dvh-7rem)] min-w-0 overflow-y-auto overscroll-contain rounded-card border border-line bg-surface px-4 pt-3 pb-1">
-    <header class="mb-4 flex items-center justify-between gap-2 border-b border-line pb-3">
-      <h2 class="flex items-center gap-2 text-sm font-semibold text-ink">
-        <SlidersHorizontal class="size-4 text-clay" aria-hidden="true" />{{ t('site.sqFilterTitle') }}
-      </h2>
-      <button type="button" class="inline-flex min-h-8 items-center gap-1 text-xs text-muted hover:text-clay disabled:opacity-50" :disabled="!hasFilters" @click="reset">
-        <RotateCcw class="size-3" aria-hidden="true" />{{ t('site.sqFilterClear') }}
-      </button>
-    </header>
-    <FilterFields />
-  </aside>
-  <UiSlidePanel v-else v-model:open="open" :title="t('site.sqFilterTitle')" :description="t('site.sqLead')" size="sm">
-    <FilterFields />
     <template #footer>
-      <UiButton variant="secondary" :disabled="!hasFilters" @click="reset">{{ t('site.sqFilterClear') }}</UiButton>
+      <UiButton variant="secondary" :disabled="!activeFilters.length && vendor === FILTER_ALL" @click="reset">{{ t('site.sqFilterClear') }}</UiButton>
       <UiButton class="grow" @click="open = false">{{ t('site.sqShowResults', { count: resultCount }) }}</UiButton>
     </template>
   </UiSlidePanel>

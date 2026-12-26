@@ -23,10 +23,10 @@ const dayLabel = (point: UsageDay) => t('console.overviewChartDay', {
         <span>{{ formatCompact(peak) }}</span><span>{{ formatCompact(0) }}</span>
       </div>
       <div class="min-w-0 flex-1">
-        <ol class="plot flex h-32 items-end gap-1 border-y border-line sm:h-36 sm:gap-2" :aria-label="t('console.dailyTokens')">
-          <li v-for="point in points" :key="point.day" class="flex h-full min-w-0 flex-1 items-end justify-center" :title="dayLabel(point)">
+        <ol :key="points.length" class="plot flex h-32 items-end gap-1 border-y border-line sm:h-36 sm:gap-2" :aria-label="t('console.dailyTokens')">
+          <li v-for="(point, index) in points" :key="point.day" class="flex h-full min-w-0 flex-1 items-end justify-center" :title="dayLabel(point)">
             <span class="sr-only">{{ dayLabel(point) }}</span>
-            <div class="flex w-full max-w-10 flex-col justify-end overflow-hidden rounded-t-sm" :style="{ height: `${point.total / peak * 100}%` }" aria-hidden="true">
+            <div class="bar flex w-full max-w-10 flex-col justify-end overflow-hidden rounded-t-sm" :style="{ height: `${point.total / peak * 100}%`, animationDelay: `${index * 12}ms` }" aria-hidden="true">
               <span class="bg-warn" :style="{ flexGrow: point.output }" />
               <span class="bg-clay" :style="{ flexGrow: point.input }" />
             </div>
@@ -43,5 +43,16 @@ const dayLabel = (point: UsageDay) => t('console.overviewChartDay', {
 <style scoped>
 .plot {
   background: linear-gradient(to bottom, transparent calc(50% - 0.5px), var(--line) 50%, transparent calc(50% + 0.5px));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bar {
+    transform-origin: bottom;
+    animation: grow var(--motion-enter-duration) ease-out backwards;
+  }
+}
+
+@keyframes grow {
+  from { transform: scaleY(0); }
 }
 </style>
